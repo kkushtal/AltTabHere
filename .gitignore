@@ -1,0 +1,8 @@
+/target/
+
+# Agent and tool directories
+.audit/
+.superpowers/
+.claude/
+graphify-out/
+CLAUDE.md

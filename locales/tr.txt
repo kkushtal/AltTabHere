@@ -1,0 +1,8 @@
+app_name=(Alt)TabHere
+no_windows=Bu monitörde pencere yok
+enabled=Etkin
+autostart=Windows ile başlat
+language=Dil
+exit=Çıkış
+hook_failed=Alt+Tab devralınamadı. Program kapanacak.
+autostart_failed="Windows ile başlat" ayarı değiştirilemedi.

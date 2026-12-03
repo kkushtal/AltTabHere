@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 300" role="img" aria-label="Two monitors. The Alt+Tab list opens on the one with the cursor and shows only its windows.">
+  <rect width="880" height="300" rx="12" fill="#161a20"/>
+  <!-- left monitor -->
+  <rect x="30" y="30" width="390" height="214" rx="8" fill="#232a33" stroke="#4a5563" stroke-width="3"/>
+  <rect x="200" y="244" width="50" height="18" fill="#4a5563"/>
+  <rect x="165" y="260" width="120" height="6" rx="3" fill="#4a5563"/>
+  <rect x="62" y="60" width="200" height="124" rx="5" fill="#33404d"/>
+  <rect x="62" y="60" width="200" height="18" rx="5" fill="#465666"/>
+  <rect x="190" y="104" width="196" height="112" rx="5" fill="#3a4654"/>
+  <rect x="190" y="104" width="196" height="18" rx="5" fill="#52637a"/>
+  <!-- right monitor -->
+  <rect x="460" y="30" width="390" height="214" rx="8" fill="#232a33" stroke="#2b88d8" stroke-width="3"/>
+  <rect x="630" y="244" width="50" height="18" fill="#4a5563"/>
+  <rect x="595" y="260" width="120" height="6" rx="3" fill="#4a5563"/>
+  <!-- overlay -->
+  <rect x="490" y="84" width="330" height="106" rx="8" fill="#14171c"/>
+  <g fill="#2d2d2d">
+    <rect x="502" y="96" width="94" height="82" rx="5"/>
+    <rect x="608" y="96" width="94" height="82" rx="5" stroke="#2b88d8" stroke-width="3"/>
+    <rect x="714" y="96" width="94" height="82" rx="5"/>
+  </g>
+  <g fill="#e6e6e6">
+    <rect x="524" y="105" width="50" height="5" rx="2"/>
+    <rect x="630" y="105" width="58" height="5" rx="2"/>
+    <rect x="736" y="105" width="42" height="5" rx="2"/>
+  </g>
+  <rect x="510" y="103" width="9" height="9" rx="2" fill="#e8833a"/>
+  <rect x="616" y="103" width="9" height="9" rx="2" fill="#4caf7a"/>
+  <rect x="722" y="103" width="9" height="9" rx="2" fill="#5b8def"/>
+  <rect x="510" y="120" width="78" height="50" fill="#6b4a33"/>
+  <rect x="616" y="120" width="78" height="50" fill="#33604a"/>
+  <rect x="722" y="120" width="78" height="50" fill="#34487a"/>
+  <!-- cursor -->
+  <path d="M764 198v30l7-7 5 12 6-3-5-11h10z" fill="#fff" stroke="#000" stroke-width="1.5"/>
+</svg>

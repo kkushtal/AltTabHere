@@ -1,0 +1,8 @@
+app_name=(Alt)TabHere
+no_windows=No windows on this monitor
+enabled=Enabled
+autostart=Start with Windows
+language=Language
+exit=Exit
+hook_failed=Alt+Tab could not be taken over. The program will close.
+autostart_failed=The "Start with Windows" setting could not be changed.
