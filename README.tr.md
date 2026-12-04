@@ -2,7 +2,7 @@
 
 # (Alt)TabHere
 
-**Yalnızca fare imlecinin bulunduğu monitördeki pencereleri gösteren Alt+Tab.**
+**Birden fazla monitör için Alt+Tab: yalnızca fare imlecinin bulunduğu monitördeki pencereler.**
 
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-native-B7410E?style=flat-square)
@@ -15,9 +15,10 @@
 
 </div>
 
-Windows 11, Alt+Tab'ı bulunduğunuz sanal masaüstüyle sınırlayabilir, ama tek bir monitörle
-sınırlayamaz. (Alt)TabHere, Alt+Tab ekranının yerine geçer: yalnızca imlecin bulunduğu
-monitördeki pencereleri listeler ve listeyi o monitörde açar.
+Birden fazla monitörde Windows 11'in Alt+Tab'ı bütün ekranlardaki pencereleri listeler. Windows,
+Alt+Tab'ı bulunduğunuz sanal masaüstüyle sınırlayabilir, ama tek bir monitörle sınırlayamaz.
+(Alt)TabHere, Alt+Tab ekranının yerine geçer: yalnızca imlecin bulunduğu monitördeki pencereleri
+listeler ve listeyi o monitörde açar.
 
 > [!NOTE]
 > **Bu proje "vibe coding" ile yapıldı.** Kod, bir yapay zekâ asistanıyla yazıldı. Program

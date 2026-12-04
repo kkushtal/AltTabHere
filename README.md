@@ -2,7 +2,7 @@
 
 # (Alt)TabHere
 
-**Alt+Tab that only shows the windows on the monitor under your mouse cursor.**
+**Alt+Tab for multiple monitors: only the windows on the monitor under your mouse cursor.**
 
 ![Windows 11](https://img.shields.io/badge/Windows-11-0078D4?style=flat-square)
 ![Rust](https://img.shields.io/badge/Rust-native-B7410E?style=flat-square)
@@ -15,9 +15,10 @@
 
 </div>
 
-Windows 11 can limit Alt+Tab to the current virtual desktop, but not to one monitor.
-(Alt)TabHere replaces the Alt+Tab screen with one that lists only the windows on the monitor
-your cursor is on, and opens it on that monitor.
+With two or more monitors, Windows 11 Alt+Tab lists the windows from every screen. Windows can
+limit it to the current virtual desktop, but not to one monitor. (Alt)TabHere replaces the
+Alt+Tab screen with one that lists only the windows on the monitor your cursor is on, and opens
+it on that monitor.
 
 > [!NOTE]
 > **This project is vibe coded.** The code was written with an AI assistant. It runs with
