@@ -18,7 +18,8 @@
 Birden fazla monitörde Windows 11'in Alt+Tab'ı bütün ekranlardaki pencereleri listeler. Windows,
 Alt+Tab'ı bulunduğunuz sanal masaüstüyle sınırlayabilir, ama tek bir monitörle sınırlayamaz.
 (Alt)TabHere, Alt+Tab ekranının yerine geçer: yalnızca imlecin bulunduğu monitördeki pencereleri
-listeler ve listeyi o monitörde açar.
+listeler ve listeyi o monitörde açar. İsterseniz Win+D de aynı şekilde çalışır: masaüstünü yalnızca
+imlecin bulunduğu monitörde gösterir, diğer ekranlara dokunmaz.
 
 > [!NOTE]
 > **Bu proje "vibe coding" ile yapıldı.** Kod, bir yapay zekâ asistanıyla yazıldı. Program

@@ -18,7 +18,8 @@
 With two or more monitors, Windows 11 Alt+Tab lists the windows from every screen. Windows can
 limit it to the current virtual desktop, but not to one monitor. (Alt)TabHere replaces the
 Alt+Tab screen with one that lists only the windows on the monitor your cursor is on, and opens
-it on that monitor.
+it on that monitor. Optionally, Win+D works the same way: it shows the desktop only on the
+monitor under the cursor and leaves the other screens as they are.
 
 > [!NOTE]
 > **This project is vibe coded.** The code was written with an AI assistant. It runs with
