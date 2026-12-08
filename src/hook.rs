@@ -14,12 +14,15 @@ pub const MSG_ROW: u32 = WM_APP + 2; // wparam: 1 = down, 0 = up
 pub const MSG_COMMIT: u32 = WM_APP + 3;
 pub const MSG_CANCEL: u32 = WM_APP + 4;
 pub const MSG_FAILED: u32 = WM_APP + 5; // the hook could not be installed
+pub const MSG_DESKTOP: u32 = WM_APP + 7; // Win+D
 
 const MSG_REINSTALL: u32 = WM_APP + 6; // to the hook thread
 
 /// True from the first Alt+Tab until Alt is released or the switch is cancelled.
 pub static ACTIVE: AtomicBool = AtomicBool::new(false);
 pub static ENABLED: AtomicBool = AtomicBool::new(true);
+/// Win+D for the monitor under the cursor; off unless the user turns it on.
+pub static DESKTOP: AtomicBool = AtomicBool::new(false);
 static TARGET: AtomicIsize = AtomicIsize::new(0);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// One bit per captured key whose press was hidden and whose release is still to come.
@@ -29,6 +32,12 @@ static HIDDEN: AtomicU32 = AtomicU32::new(0);
 /// with Alt they would act on the app behind the overlay.
 const CAPTURED: [VIRTUAL_KEY; 10] = [
     VK_TAB, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_ESCAPE, VK_F4, VK_SPACE, VK_RETURN, VK_DELETE,
+];
+
+/// Keys whose hidden presses are tracked: the captured keys and D of Win+D.
+const TRACKED: [VIRTUAL_KEY; 11] = [
+    VK_TAB, VK_LEFT, VK_RIGHT, VK_UP, VK_DOWN, VK_ESCAPE, VK_F4, VK_SPACE, VK_RETURN, VK_DELETE,
+    VK_D,
 ];
 
 pub fn start(target: HWND) {
@@ -79,7 +88,8 @@ fn is_down(key: VIRTUAL_KEY) -> bool {
 }
 
 /// Windows would treat "Alt down, Alt up" (Tab is hidden from it) as a request to open the
-/// focused app's menu. An unassigned key in between prevents that.
+/// focused app's menu, and a lone Win press as one to open Start. An unassigned key in between
+/// prevents both.
 fn mask_alt_press() {
     let key = |flags| INPUT {
         r#type: INPUT_KEYBOARD,
@@ -96,7 +106,7 @@ fn mask_alt_press() {
 /// Hides a release only if its press was hidden, so no app is left with a stuck key. Also hides
 /// the repeats of a hidden key that is still held after the switch ended.
 fn handle(key: VIRTUAL_KEY, is_key_down: bool, alt: bool) -> bool {
-    let bit = CAPTURED.iter().position(|&k| k == key).map_or(0, |i| 1 << i);
+    let bit = TRACKED.iter().position(|&k| k == key).map_or(0, |i| 1 << i);
     if !is_key_down && bit != 0 {
         return HIDDEN.fetch_and(!bit, Ordering::Relaxed) & bit != 0;
     }
@@ -107,6 +117,16 @@ fn handle(key: VIRTUAL_KEY, is_key_down: bool, alt: bool) -> bool {
     HIDDEN.load(Ordering::Relaxed) & bit != 0
 }
 
+/// Win+D alone; Win+Shift+D and other combinations stay with Windows.
+fn is_show_desktop() -> bool {
+    ENABLED.load(Ordering::Relaxed)
+        && DESKTOP.load(Ordering::Relaxed)
+        && (is_down(VK_LWIN) || is_down(VK_RWIN))
+        && !is_down(VK_SHIFT)
+        && !is_down(VK_CONTROL)
+        && !is_down(VK_MENU)
+}
+
 /// Returns true when the key must be hidden from the rest of the system.
 fn process(key: VIRTUAL_KEY, is_key_down: bool, alt: bool) -> bool {
     if matches!(key, VK_LMENU | VK_RMENU | VK_MENU) {
@@ -114,6 +134,11 @@ fn process(key: VIRTUAL_KEY, is_key_down: bool, alt: bool) -> bool {
             post(MSG_COMMIT, 0);
         }
         return false;
+    }
+    if !ACTIVE.load(Ordering::Relaxed) && key == VK_D && is_key_down && is_show_desktop() {
+        mask_alt_press();
+        post(MSG_DESKTOP, 0);
+        return true;
     }
     if !ACTIVE.load(Ordering::Relaxed) {
         // Ctrl+Alt+Tab (also AltGr+Tab) and Win combinations stay with Windows.
@@ -198,5 +223,9 @@ mod tests {
         assert!(!handle(VIRTUAL_KEY(b'A' as u16), true, true));
         assert!(!handle(VK_LMENU, false, false));
         assert!(!ACTIVE.load(Ordering::Relaxed));
+
+        // D without Win, or with the option off, always passes.
+        assert!(!handle(VK_D, true, false));
+        assert!(!handle(VK_D, false, false));
     }
 }

@@ -13,6 +13,7 @@ pub const MSG_TRAY: u32 = WM_APP + 10;
 const CMD_ENABLED: u32 = 1;
 const CMD_AUTOSTART: u32 = 2;
 const CMD_EXIT: u32 = 3;
+const CMD_DESKTOP: u32 = 4;
 const CMD_LANGUAGE: u32 = 100;
 
 /// Two overlapping windows, drawn in code so no icon file is needed.
@@ -96,6 +97,8 @@ pub fn show_menu(hwnd: HWND) {
             append(languages, checked(i18n::current() == i as u32), id, locale.name);
         }
         append(menu, checked(enabled), CMD_ENABLED as usize, tr("enabled"));
+        let desktop = hook::DESKTOP.load(Ordering::Relaxed);
+        append(menu, checked(desktop), CMD_DESKTOP as usize, tr("desktop"));
         append(menu, autostart_flags, CMD_AUTOSTART as usize, tr("autostart"));
         append(menu, MF_POPUP, languages.0 as usize, tr("language"));
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
@@ -118,6 +121,11 @@ pub fn show_menu(hwnd: HWND) {
             CMD_ENABLED => {
                 hook::ENABLED.store(!enabled, Ordering::Relaxed);
                 settings::set_enabled(!enabled);
+            }
+            CMD_DESKTOP => {
+                let on = !hook::DESKTOP.load(Ordering::Relaxed);
+                hook::DESKTOP.store(on, Ordering::Relaxed);
+                settings::set_show_desktop(on);
             }
             CMD_AUTOSTART => {
                 let result = if starts_with_windows {

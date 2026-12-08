@@ -36,6 +36,7 @@ listeler ve listeyi o monitörde açar.
 - **Yönetici pencerelerinde de çalışır:** örneğin Görev Yöneticisi
 - **Hafif:** yaklaşık 330 KB, Alt+Tab'a basana kadar hiçbir şey yapmaz
 - **Gizliliğe saygılı:** internete bağlanmaz, veri toplamaz
+- **İsteğe bağlı tek monitörde Win+D:** masaüstünü yalnızca imlecin bulunduğu monitörde gösterir
 - **İngilizce ve Türkçe**
 
 ## Kurulum
@@ -66,6 +67,11 @@ kullanılan pencereyi seçer.
 
 Bildirim alanındaki simgeye tıklayarak programı açıp kapatabilir, Windows ile başlatabilir, dili
 değiştirebilir veya programdan çıkabilirsiniz.
+
+**Tek monitörde Win+D** varsayılan olarak kapalıdır. Simgeden "Win+D yalnızca bu monitörde"
+seçeneğini açın: Win+D bundan sonra yalnızca imlecin bulunduğu monitördeki pencereleri küçültür,
+aynı monitörde tekrar basınca geri getirir. Win+M Windows'ta kalır ve yine bütün pencereleri
+küçültür.
 
 ## Neden yönetici izni istiyor?
 

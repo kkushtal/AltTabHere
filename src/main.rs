@@ -2,6 +2,7 @@
 
 mod autostart;
 mod commands;
+mod desktop;
 mod hook;
 mod i18n;
 mod layout;
@@ -39,6 +40,7 @@ unsafe extern "system" fn window_proc(
         hook::MSG_ROW => switcher::move_row(hwnd, wparam.0 != 0),
         hook::MSG_COMMIT => switcher::commit(hwnd),
         hook::MSG_CANCEL => switcher::cancel(hwnd),
+        hook::MSG_DESKTOP => desktop::toggle(),
         hook::MSG_FAILED => {
             tray::show_error(hwnd, "hook_failed");
             let _ = DestroyWindow(hwnd);
@@ -88,6 +90,7 @@ fn main() -> Result<()> {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         i18n::set_current(settings::language());
         hook::ENABLED.store(settings::enabled(), Ordering::Relaxed);
+        hook::DESKTOP.store(settings::show_desktop(), Ordering::Relaxed);
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
 
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();

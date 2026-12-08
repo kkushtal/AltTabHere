@@ -6,3 +6,4 @@ language=Dil
 exit=Çıkış
 hook_failed=Alt+Tab devralınamadı. Program kapanacak.
 autostart_failed="Windows ile başlat" ayarı değiştirilemedi.
+desktop=Win+D yalnızca bu monitörde

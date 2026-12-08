@@ -6,6 +6,7 @@ use windows::Win32::System::Registry::*;
 const APP_KEY: PCWSTR = w!(r"Software\AltTabHere");
 const LANGUAGE: PCWSTR = w!("Language");
 const ENABLED: PCWSTR = w!("Enabled");
+const SHOW_DESKTOP: PCWSTR = w!("ShowDesktop");
 
 /// Reads a number from the current user's registry.
 pub fn read_number(key: PCWSTR, name: PCWSTR, default: u32) -> u32 {
@@ -52,6 +53,14 @@ pub fn enabled() -> bool {
 
 pub fn set_enabled(enabled: bool) {
     write_number(ENABLED, enabled as u32);
+}
+
+pub fn show_desktop() -> bool {
+    read_number(APP_KEY, SHOW_DESKTOP, 0) != 0
+}
+
+pub fn set_show_desktop(on: bool) {
+    write_number(SHOW_DESKTOP, on as u32);
 }
 
 pub fn delete_all() {

@@ -35,6 +35,7 @@ it on that monitor.
 - **Works over administrator windows** such as Task Manager
 - **Light**: a native program of about 330 KB that does nothing until you press Alt+Tab
 - **Private**: no network access and no data collection
+- **Optional Win+D for one monitor**: shows the desktop only on the monitor under the cursor
 - **English and Turkish**
 
 ## Install
@@ -65,6 +66,10 @@ used window on the monitor under the cursor.
 
 Click the icon in the notification area to turn the program on or off, start it with Windows,
 change the language or exit.
+
+**Win+D on one monitor** is off by default. Turn on "Win+D on this monitor only" from the icon:
+Win+D then minimizes only the windows on the monitor under the cursor, and pressing it again on
+that monitor brings them back. Win+M stays with Windows and still minimizes everything.
 
 ## Why administrator rights?
 
