@@ -5,6 +5,7 @@ use windows::core::{w, BOOL};
 use windows::Win32::Foundation::COLORREF;
 use windows::Win32::Graphics::Dwm::DwmGetColorizationColor;
 use windows::Win32::Graphics::Gdi::{GetSysColor, COLOR_HIGHLIGHT, COLOR_WINDOW, COLOR_WINDOWTEXT};
+use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
 use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
 use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPI_GETHIGHCONTRAST, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
@@ -19,6 +20,7 @@ pub struct Theme {
     pub text: COLORREF,
     pub selection: COLORREF,
     pub dark: bool,
+    pub high_contrast: bool,
 }
 
 const fn rgb(r: u32, g: u32, b: u32) -> COLORREF {
@@ -50,7 +52,32 @@ pub fn text_scale() -> i32 {
     read_number(key, w!("TextScaleFactor"), 100).clamp(100, 225) as i32
 }
 
-fn accent() -> COLORREF {
+/// Shades of the accent color from lightest to darkest, as Windows computes them. Dark mode uses
+/// the second lightest, light mode the base color, like Windows 11 itself.
+fn accent_shade(index: usize) -> Option<COLORREF> {
+    let mut palette = [0u8; 32];
+    let mut size = palette.len() as u32;
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\Accent"),
+            w!("AccentPalette"),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(palette.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+    }
+    let entry = palette.get(index * 4..index * 4 + 3)?;
+    Some(rgb(entry[0] as u32, entry[1] as u32, entry[2] as u32))
+}
+
+fn accent(dark: bool) -> COLORREF {
+    if let Some(shade) = accent_shade(if dark { 1 } else { 3 }) {
+        return shade;
+    }
     let (mut argb, mut opaque) = (0xFF0078D4u32, BOOL(0));
     unsafe {
         let _ = DwmGetColorizationColor(&mut argb, &mut opaque);
@@ -66,7 +93,16 @@ fn luminance(c: COLORREF) -> f32 {
     0.2126 * channel(0) + 0.7152 * channel(8) + 0.0722 * channel(16)
 }
 
-fn contrast(a: COLORREF, b: COLORREF) -> f32 {
+/// Mixes `amount` of `top` into `bottom`.
+pub fn blend(top: COLORREF, bottom: COLORREF, amount: f32) -> COLORREF {
+    let channel = |shift: u32| {
+        let (t, b) = ((top.0 >> shift & 0xFF) as f32, (bottom.0 >> shift & 0xFF) as f32);
+        ((t * amount + b * (1.0 - amount)).round() as u32) << shift
+    };
+    COLORREF(channel(0) | channel(8) | channel(16))
+}
+
+pub fn contrast(a: COLORREF, b: COLORREF) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -96,12 +132,18 @@ pub fn load() -> Theme {
             text,
             selection: visible_accent(sys(COLOR_HIGHLIGHT), [background; 2], text),
             dark: luminance(background) < luminance(text),
+            high_contrast: true,
         };
     }
     let dark = uses_dark_mode();
     let [background, tile, text] = colors(dark);
-    let selection = visible_accent(accent(), [background, tile], text);
-    Theme { background, tile, border: tile, text, selection, dark }
+    let selection = visible_accent(accent(dark), [background, tile], text);
+    Theme { background, tile, border: tile, text, selection, dark, high_contrast: false }
+}
+
+#[cfg(test)]
+pub fn colors_for_test(dark: bool) -> [COLORREF; 3] {
+    colors(dark)
 }
 
 #[cfg(test)]

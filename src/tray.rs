@@ -1,7 +1,7 @@
 //! Notification area icon and its menu.
 
 use crate::i18n::{self, tr};
-use crate::{autostart, hook, settings};
+use crate::{autostart, hook, menu_style, settings};
 use std::sync::atomic::Ordering;
 use windows::core::{HSTRING, PCWSTR};
 use windows::Win32::Foundation::{HWND, POINT};
@@ -66,16 +66,6 @@ pub fn remove(hwnd: HWND) {
     }
 }
 
-fn checked(on: bool) -> MENU_ITEM_FLAGS {
-    if on { MF_CHECKED } else { MF_UNCHECKED }
-}
-
-fn append(menu: HMENU, flags: MENU_ITEM_FLAGS, id: usize, text: &str) {
-    unsafe {
-        let _ = AppendMenuW(menu, flags, id, &HSTRING::from(text));
-    }
-}
-
 pub fn show_error(hwnd: HWND, key: &'static str) {
     let (text, caption) = (HSTRING::from(tr(key)), HSTRING::from(tr("app_name")));
     unsafe {
@@ -86,31 +76,34 @@ pub fn show_error(hwnd: HWND, key: &'static str) {
 pub fn show_menu(hwnd: HWND) {
     let enabled = hook::ENABLED.load(Ordering::Relaxed);
     let starts_with_windows = autostart::is_enabled();
-    let mut autostart_flags = checked(starts_with_windows);
-    if !starts_with_windows && !autostart::is_allowed() {
-        autostart_flags |= MF_GRAYED;
-    }
+    let autostart_unavailable = !starts_with_windows && !autostart::is_allowed();
     unsafe {
         let (Ok(menu), Ok(languages)) = (CreatePopupMenu(), CreatePopupMenu()) else { return };
-        for (i, locale) in i18n::LOCALES.iter().enumerate() {
-            let id = CMD_LANGUAGE as usize + i;
-            append(languages, checked(i18n::current() == i as u32), id, locale.name);
-        }
-        append(menu, checked(enabled), CMD_ENABLED as usize, tr("enabled"));
-        let desktop = hook::DESKTOP.load(Ordering::Relaxed);
-        append(menu, checked(desktop), CMD_DESKTOP as usize, tr("desktop"));
-        append(menu, autostart_flags, CMD_AUTOSTART as usize, tr("autostart"));
-        append(menu, MF_POPUP, languages.0 as usize, tr("language"));
-        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
-        append(menu, MF_STRING, CMD_EXIT as usize, tr("exit"));
-
         let mut point = POINT::default();
         let _ = GetCursorPos(&mut point);
+        menu_style::begin(point);
+        let item = menu_style::add;
+        for (i, locale) in i18n::LOCALES.iter().enumerate() {
+            let id = CMD_LANGUAGE as usize + i;
+            item(languages, id, locale.name, i18n::current() == i as u32, false, None);
+        }
+        item(menu, CMD_ENABLED as usize, tr("enabled"), enabled, false, None);
+        let desktop = hook::DESKTOP.load(Ordering::Relaxed);
+        item(menu, CMD_DESKTOP as usize, tr("desktop"), desktop, false, None);
+        let id = CMD_AUTOSTART as usize;
+        item(menu, id, tr("autostart"), starts_with_windows, autostart_unavailable, None);
+        item(menu, 0, tr("language"), false, false, Some(languages));
+        let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+        item(menu, CMD_EXIT as usize, tr("exit"), false, false, None);
+        menu_style::set_background(menu);
+        menu_style::set_background(languages);
+
         let previous = GetForegroundWindow();
         let _ = SetForegroundWindow(hwnd); // lets the menu close on an outside click
         let flags = TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON;
         let command = TrackPopupMenu(menu, flags, point.x, point.y, None, hwnd, None).0 as u32;
         let _ = DestroyMenu(menu);
+        menu_style::end();
         // Do not leave the focus on our invisible window.
         if GetForegroundWindow() == hwnd {
             let _ = SetForegroundWindow(previous);

@@ -6,6 +6,7 @@ mod desktop;
 mod hook;
 mod i18n;
 mod layout;
+mod menu_style;
 mod settings;
 mod switcher;
 mod theme;
@@ -61,6 +62,8 @@ unsafe extern "system" fn window_proc(
         }
         // Alt+F4 must not quit the app; the installer closes it with WM_CLOSE.
         WM_SYSCOMMAND if wparam.0 & 0xFFF0 == SC_CLOSE as usize => {}
+        WM_MEASUREITEM if menu_style::measure(lparam) => return LRESULT(1),
+        WM_DRAWITEM if menu_style::draw(lparam) => return LRESULT(1),
         WM_TIMER => switcher::on_timer(hwnd, wparam.0),
         WM_PAINT => switcher::paint(hwnd),
         WM_ERASEBKGND => return LRESULT(1),
