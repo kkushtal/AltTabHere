@@ -144,7 +144,17 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
         )
     });
 
-    let groups = detect_groups(&found, work_area(monitor));
+    let work = work_area(monitor);
+    let debug_rects: Vec<RECT> = found.iter().map(|&hwnd| visible_rect(hwnd)).collect();
+    let groups = detect_groups_from_rects(&debug_rects, work);
+    if let Ok(mut file) = std::fs::File::create(std::env::temp_dir().join("alttabhere-debug.txt")) {
+        use std::io::Write;
+        let _ = writeln!(file, "work={work:?}");
+        for (index, &hwnd) in found.iter().enumerate() {
+            let _ = writeln!(file, "{index}: {hwnd:?} {:?}", debug_rects[index]);
+        }
+        let _ = writeln!(file, "groups={groups:?}");
+    }
     let mut group_of = vec![usize::MAX; found.len()];
     for (index, group) in groups.iter().enumerate() {
         for &member in group {
@@ -341,11 +351,6 @@ fn detect_groups_from_rects(rects: &[RECT], work: RECT) -> Vec<Vec<usize>> {
 
     groups.sort_by_key(|group| group[0]);
     groups
-}
-
-fn detect_groups(windows: &[HWND], work: RECT) -> Vec<Vec<usize>> {
-    let rects: Vec<RECT> = windows.iter().map(|&hwnd| visible_rect(hwnd)).collect();
-    detect_groups_from_rects(&rects, work)
 }
 
 /// Bounding rect of an entry: the window itself, or the whole Snap layout.
