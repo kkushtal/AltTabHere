@@ -451,13 +451,29 @@ pub fn activate(mut hwnd: HWND) {
     }
 }
 
-/// Activates an entry. For a Snap group every minimized member is restored
-/// first, then the most recent open member gets the foreground.
+/// Activates an entry. For a Snap group every minimized member is restored,
+/// the whole group is raised above floating windows, and the most recent open
+/// member gets the foreground. Raising only the leader left the other member
+/// under a floating window, which looked like "the group did not switch".
 pub fn activate_entry(entry: &Entry) {
     unsafe {
         for &hwnd in &entry.windows {
             if IsWindow(Some(hwnd)).as_bool() && IsIconic(hwnd).as_bool() {
                 let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+            }
+        }
+        // Reverse MRU order: the leader (first) is raised last and stays on top.
+        for &hwnd in entry.windows.iter().rev() {
+            if IsWindow(Some(hwnd)).as_bool() {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOP),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
             }
         }
     }
