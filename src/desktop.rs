@@ -38,9 +38,10 @@ pub fn toggle() {
         let _ = GetCursorPos(&mut cursor);
     }
     let monitor = unsafe { MonitorFromPoint(cursor, MONITOR_DEFAULTTONEAREST) };
-    let (windows, _) = window_list::on_monitor(monitor, HWND::default());
-    let open: Vec<HWND> = windows
+    let (entries, _) = window_list::on_monitor(monitor, HWND::default());
+    let open: Vec<HWND> = entries
         .into_iter()
+        .flat_map(|entry| entry.windows)
         .filter(|&h| unsafe { !IsIconic(h).as_bool() })
         .collect();
     let saved = MINIMIZED.with_borrow_mut(|all| {

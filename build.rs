@@ -1,5 +1,5 @@
-//! Adds the icon and version details. Release builds also ask Windows for administrator rights;
-//! debug builds do not, so `cargo test` runs without a prompt (`cargo test --release` does not).
+//! Adds the icon and version details. This fork runs as a normal app (no UAC prompt):
+//! it still sees Alt+Tab over regular windows, and the user's apps are not elevated.
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -9,12 +9,6 @@ fn main() {
     resource.set("ProductName", "(Alt)TabHere");
     resource.set("FileDescription", "(Alt)TabHere");
     resource.compile().expect("the Windows SDK resource compiler is required");
-    // Load system DLLs from System32 only, never from the folder of an elevated exe.
+    // Load system DLLs from System32 only, never from the folder of the exe.
     println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
-    if std::env::var("PROFILE").as_deref() == Ok("release") {
-        println!("cargo:rustc-link-arg-bins=/MANIFEST:EMBED");
-        println!(
-            "cargo:rustc-link-arg-bins=/MANIFESTUAC:level='requireAdministrator' uiAccess='false'"
-        );
-    }
 }

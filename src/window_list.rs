@@ -2,8 +2,10 @@
 
 use std::time::{Duration, Instant};
 use windows::core::{w, BOOL, HSTRING};
-use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, SIZE, WPARAM};
-use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, RECT, SIZE, WPARAM};
+use windows::Win32::Graphics::Dwm::{
+    DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
+};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -28,6 +30,24 @@ impl Drop for AppIcon {
                 let _ = DeleteObject((*bitmap).into());
             }
         }
+    }
+}
+
+/// One entry in the switcher: a lone window, or a detected Snap group whose
+/// member windows are hidden from the top-level list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    /// MRU order; `windows[0]` is the group leader.
+    pub windows: Vec<HWND>,
+}
+
+impl Entry {
+    pub fn leader(&self) -> HWND {
+        self.windows[0]
+    }
+
+    pub fn is_group(&self) -> bool {
+        self.windows.len() > 1
     }
 }
 
@@ -104,9 +124,10 @@ fn root_owner(hwnd: HWND) -> HWND {
     unsafe { GetAncestor(hwnd, GA_ROOTOWNER) }
 }
 
-/// Windows on `monitor`, most recently used first. The bool tells whether the first one
-/// already has focus. `previous` is the window the last switch left.
-pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<HWND>, bool) {
+/// Windows on `monitor`, most recently used first, with detected Snap groups
+/// collapsed into one entry. Members of a group never appear as separate
+/// entries. The bool tells whether the first entry already has focus.
+pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
     let mut search = Search { monitor, found: Vec::new() };
     unsafe {
         let _ = EnumWindows(Some(collect), LPARAM(&mut search as *mut _ as isize));
@@ -122,11 +143,227 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<HWND>, bool) {
             hwnd == previous,
         )
     });
-    // Focus can be on an unlisted popup of the first window, or on nothing for a moment while
+
+    let groups = detect_groups(&found, work_area(monitor));
+    let mut group_of = vec![usize::MAX; found.len()];
+    for (index, group) in groups.iter().enumerate() {
+        for &member in group {
+            group_of[member] = index;
+        }
+    }
+
+    let mut entries = Vec::new();
+    for (index, &hwnd) in found.iter().enumerate() {
+        let group = group_of[index];
+        if group == usize::MAX {
+            entries.push(Entry { windows: vec![hwnd] });
+        } else if groups[group][0] == index {
+            let windows = groups[group].iter().map(|&member| found[member]).collect();
+            entries.push(Entry { windows });
+        }
+    }
+
+    // Focus can be on an unlisted popup of the first entry, or on nothing for a moment while
     // Windows changes the active window.
     let focused = foreground.is_invalid()
-        || found.first().is_some_and(|&first| root_owner(first) == root_owner(foreground));
-    (found, focused)
+        || entries.first().is_some_and(|entry| {
+            entry
+                .windows
+                .iter()
+                .any(|&hwnd| root_owner(hwnd) == root_owner(foreground))
+        });
+    (entries, focused)
+}
+
+fn work_area(monitor: HMONITOR) -> RECT {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let _ = GetMonitorInfoW(monitor, &mut info);
+    }
+    info.rcWork
+}
+
+/// Visible frame of a window, without the invisible DWM resize border. Minimized
+/// windows use their restored position so a minimized group member is still found.
+pub fn visible_rect(hwnd: HWND) -> RECT {
+    let mut rect = RECT::default();
+    unsafe {
+        if IsIconic(hwnd).as_bool() {
+            let mut placement = WINDOWPLACEMENT {
+                length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+                ..Default::default()
+            };
+            if GetWindowPlacement(hwnd, &mut placement).is_ok() {
+                rect = placement.rcNormalPosition;
+            }
+            if rect.right <= rect.left || rect.bottom <= rect.top {
+                let _ = GetWindowRect(hwnd, &mut rect);
+            }
+        } else if DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            &mut rect as *mut _ as *mut _,
+            std::mem::size_of::<RECT>() as u32,
+        )
+        .is_err()
+        {
+            let _ = GetWindowRect(hwnd, &mut rect);
+        }
+    }
+    rect
+}
+
+fn rect_area(rect: &RECT) -> i64 {
+    (rect.right - rect.left).max(0) as i64 * (rect.bottom - rect.top).max(0) as i64
+}
+
+fn near(a: i32, b: i32, tolerance: i32) -> bool {
+    (a - b).abs() <= tolerance
+}
+
+fn overlap(a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
+    (a1.min(b1) - a0.max(b0)).max(0)
+}
+
+/// Two visible frames share an edge (snapped neighbours overlap it, so allow a
+/// few pixels).
+fn touches(a: &RECT, b: &RECT) -> bool {
+    const TOLERANCE: i32 = 12;
+    let vertical = (near(a.right, b.left, TOLERANCE) || near(a.left, b.right, TOLERANCE))
+        && overlap(a.top, a.bottom, b.top, b.bottom) > 20;
+    let horizontal = (near(a.bottom, b.top, TOLERANCE) || near(a.top, b.bottom, TOLERANCE))
+        && overlap(a.left, a.right, b.left, b.right) > 20;
+    vertical || horizontal
+}
+
+fn connected(rects: &[RECT], combo: &[usize]) -> bool {
+    let mut seen = vec![false; combo.len()];
+    let mut stack = vec![0usize];
+    seen[0] = true;
+    while let Some(current) = stack.pop() {
+        for next in 0..combo.len() {
+            if !seen[next] && touches(&rects[combo[current]], &rects[combo[next]]) {
+                seen[next] = true;
+                stack.push(next);
+            }
+        }
+    }
+    seen.into_iter().all(|value| value)
+}
+
+/// A combo is a Snap group when its windows are connected, lie on the monitor's
+/// work area and tile it without holes or significant overlaps.
+fn complete_group(rects: &[RECT], work: RECT, combo: &[usize]) -> bool {
+    const TOLERANCE: i32 = 12;
+    if !connected(rects, combo) {
+        return false;
+    }
+
+    let mut union = rects[combo[0]];
+    let mut sum = 0i64;
+    for &index in combo {
+        let rect = rects[index];
+        if rect.right <= rect.left || rect.bottom <= rect.top {
+            return false;
+        }
+        if rect.left < work.left - TOLERANCE
+            || rect.top < work.top - TOLERANCE
+            || rect.right > work.right + TOLERANCE
+            || rect.bottom > work.bottom + TOLERANCE
+        {
+            return false;
+        }
+        union.left = union.left.min(rect.left);
+        union.top = union.top.min(rect.top);
+        union.right = union.right.max(rect.right);
+        union.bottom = union.bottom.max(rect.bottom);
+        sum += rect_area(&rect);
+    }
+
+    if !near(union.left, work.left, TOLERANCE)
+        || !near(union.top, work.top, TOLERANCE)
+        || !near(union.right, work.right, TOLERANCE)
+        || !near(union.bottom, work.bottom, TOLERANCE)
+    {
+        return false;
+    }
+
+    let union_area = rect_area(&union);
+    union_area > 0 && (sum - union_area).abs() * 300 <= union_area
+}
+
+fn for_each_combo(
+    count: usize,
+    size: usize,
+    start: usize,
+    current: &mut Vec<usize>,
+    visit: &mut impl FnMut(&[usize]),
+) {
+    if current.len() == size {
+        visit(current);
+        return;
+    }
+    for index in start..count {
+        current.push(index);
+        for_each_combo(count, size, index + 1, current, visit);
+        current.pop();
+    }
+}
+
+/// Finds disjoint Snap groups among `rects`, largest first. Returns indices into
+/// `rects`; every group is sorted ascending, so index 0 is the MRU leader.
+fn detect_groups_from_rects(rects: &[RECT], work: RECT) -> Vec<Vec<usize>> {
+    let count = rects.len();
+    let mut used = vec![false; count];
+    let mut groups = Vec::new();
+
+    for size in [4usize, 3, 2] {
+        if count < size {
+            continue;
+        }
+        for_each_combo(count, size, 0, &mut Vec::new(), &mut |combo| {
+            if combo.iter().any(|&index| used[index]) {
+                return;
+            }
+            if complete_group(rects, work, combo) {
+                for &index in combo {
+                    used[index] = true;
+                }
+                let mut group = combo.to_vec();
+                group.sort_unstable();
+                groups.push(group);
+            }
+        });
+    }
+
+    groups.sort_by_key(|group| group[0]);
+    groups
+}
+
+fn detect_groups(windows: &[HWND], work: RECT) -> Vec<Vec<usize>> {
+    let rects: Vec<RECT> = windows.iter().map(|&hwnd| visible_rect(hwnd)).collect();
+    detect_groups_from_rects(&rects, work)
+}
+
+/// Bounding rect of an entry: the window itself, or the whole Snap layout.
+pub fn entry_rect(entry: &Entry) -> RECT {
+    let mut rect = visible_rect(entry.windows[0]);
+    for &hwnd in &entry.windows[1..] {
+        let other = visible_rect(hwnd);
+        rect.left = rect.left.min(other.left);
+        rect.top = rect.top.min(other.top);
+        rect.right = rect.right.max(other.right);
+        rect.bottom = rect.bottom.max(other.bottom);
+    }
+    rect
+}
+
+pub fn entry_aspect(entry: &Entry) -> f32 {
+    let rect = entry_rect(entry);
+    (rect.right - rect.left).max(1) as f32 / (rect.bottom - rect.top).max(1) as f32
 }
 
 /// Windows of slow apps must not delay the overlay: `budget` limits the time spent asking them.
@@ -209,9 +446,92 @@ pub fn activate(mut hwnd: HWND) {
     }
 }
 
+/// Activates an entry. For a Snap group every minimized member is restored
+/// first, then the most recent open member gets the foreground.
+pub fn activate_entry(entry: &Entry) {
+    unsafe {
+        for &hwnd in &entry.windows {
+            if IsWindow(Some(hwnd)).as_bool() && IsIconic(hwnd).as_bool() {
+                let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+            }
+        }
+    }
+    if let Some(&hwnd) = entry
+        .windows
+        .iter()
+        .find(|&&hwnd| unsafe { IsWindow(Some(hwnd)).as_bool() })
+    {
+        activate(hwnd);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::rank;
+    use super::{detect_groups_from_rects, rank};
+    use windows::Win32::Foundation::RECT;
+
+    const WORK: RECT = RECT { left: 0, top: 0, right: 1000, bottom: 800 };
+
+    fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
+        RECT { left, top, right, bottom }
+    }
+
+    #[test]
+    fn side_by_side_halves_form_one_group() {
+        let rects = [rect(0, 0, 500, 800), rect(500, 0, 1000, 800)];
+        assert_eq!(detect_groups_from_rects(&rects, WORK), vec![vec![0, 1]]);
+    }
+
+    #[test]
+    fn stacked_halves_form_one_group() {
+        let rects = [rect(0, 0, 1000, 400), rect(0, 400, 1000, 800)];
+        assert_eq!(detect_groups_from_rects(&rects, WORK), vec![vec![0, 1]]);
+    }
+
+    #[test]
+    fn three_columns_form_one_group() {
+        let rects = [
+            rect(0, 0, 333, 800),
+            rect(333, 0, 666, 800),
+            rect(666, 0, 1000, 800),
+        ];
+        assert_eq!(detect_groups_from_rects(&rects, WORK), vec![vec![0, 1, 2]]);
+    }
+
+    #[test]
+    fn four_quadrants_form_one_group() {
+        let rects = [
+            rect(0, 0, 500, 400),
+            rect(500, 0, 1000, 400),
+            rect(0, 400, 500, 800),
+            rect(500, 400, 1000, 800),
+        ];
+        assert_eq!(detect_groups_from_rects(&rects, WORK), vec![vec![0, 1, 2, 3]]);
+    }
+
+    #[test]
+    fn a_gap_breaks_the_group() {
+        let rects = [rect(0, 0, 500, 800), rect(520, 0, 1000, 800)];
+        assert!(detect_groups_from_rects(&rects, WORK).is_empty());
+    }
+
+    #[test]
+    fn partial_coverage_is_not_a_group() {
+        let rects = [rect(0, 0, 500, 400), rect(500, 0, 1000, 400)];
+        assert!(detect_groups_from_rects(&rects, WORK).is_empty());
+    }
+
+    #[test]
+    fn one_maximized_window_is_not_a_group() {
+        let rects = [rect(0, 0, 1000, 800)];
+        assert!(detect_groups_from_rects(&rects, WORK).is_empty());
+    }
+
+    #[test]
+    fn overlapping_windows_are_not_a_group() {
+        let rects = [rect(0, 0, 600, 800), rect(400, 0, 1000, 800)];
+        assert!(detect_groups_from_rects(&rects, WORK).is_empty());
+    }
 
     #[test]
     fn order_is_focused_normal_topmost_minimized() {

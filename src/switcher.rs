@@ -29,13 +29,15 @@ const ICON_BUDGET: Duration = Duration::from_millis(60);
 struct Item {
     title: Vec<u16>,
     icon: Option<AppIcon>,
-    thumbnail: Option<isize>,
+    thumbnails: Vec<isize>,
+    /// Number of windows in the entry; > 1 means a collapsed Snap group.
+    count: usize,
 }
 
 impl Drop for Item {
     fn drop(&mut self) {
-        if let Some(id) = self.thumbnail {
-            unsafe {
+        unsafe {
+            for id in self.thumbnails.drain(..) {
                 let _ = DwmUnregisterThumbnail(id);
             }
         }
@@ -69,7 +71,7 @@ impl Drop for View {
 
 struct Session {
     monitor: HMONITOR,
-    windows: Vec<HWND>,
+    entries: Vec<window_list::Entry>,
     selected: usize,
     view: Option<View>,
 }
@@ -114,7 +116,7 @@ pub fn step(overlay: HWND, forward: bool) {
     if SESSION.with_borrow(|s| s.is_none()) {
         return begin(overlay, forward);
     }
-    select(overlay, |s| rotate(s.selected, s.windows.len(), forward));
+    select(overlay, |s| rotate(s.selected, s.entries.len(), forward));
 }
 
 pub fn move_row(overlay: HWND, down: bool) {
@@ -126,7 +128,7 @@ pub fn move_row(overlay: HWND, down: bool) {
         show(overlay);
     }
     select(overlay, |s| match &s.view {
-        Some(v) if !s.windows.is_empty() => {
+        Some(v) if !s.entries.is_empty() => {
             layout::vertical_neighbor(&v.layout.tiles, s.selected, down)
         }
         _ => s.selected,
@@ -135,9 +137,9 @@ pub fn move_row(overlay: HWND, down: bool) {
 
 fn begin(overlay: HWND, forward: bool) {
     let monitor = unsafe { MonitorFromPoint(cursor_pos(), MONITOR_DEFAULTTONEAREST) };
-    let (windows, focused) = window_list::on_monitor(monitor, PREVIOUS.get());
-    let selected = first_selection(windows.len(), focused, forward);
-    SESSION.set(Some(Session { monitor, windows, selected, view: None }));
+    let (entries, focused) = window_list::on_monitor(monitor, PREVIOUS.get());
+    let selected = first_selection(entries.len(), focused, forward);
+    SESSION.set(Some(Session { monitor, entries, selected, view: None }));
     unsafe {
         SetTimer(Some(overlay), TIMER_SHOW, SHOW_DELAY_MS, None);
         SetTimer(Some(overlay), TIMER_WATCH, WATCH_INTERVAL_MS, None);
@@ -163,7 +165,7 @@ fn select(overlay: HWND, choose: impl FnOnce(&Session) -> usize) {
                 bottom: t.y + t.h + margin,
             }
         });
-        Some((rects, view.items[s.selected].title.clone()))
+        Some((rects, announce_title(&view.items[s.selected])))
     });
     if let Some((rects, title)) = changed {
         for rect in &rects {
@@ -184,14 +186,30 @@ fn announce(overlay: HWND, mut title: Vec<u16>) {
     }
 }
 
+fn announce_title(item: &Item) -> Vec<u16> {
+    let mut title = item.title.clone();
+    if item.count > 1 {
+        title.extend("  ·  ".encode_utf16());
+        title.extend(item.count.to_string().encode_utf16());
+    }
+    title
+}
+
 pub fn commit(overlay: HWND) {
     if let Some(session) = end(overlay) {
-        // If the selected window was closed meanwhile, take the next one that is open.
-        let (before, after) = session.windows.split_at(session.selected);
-        let mut candidates = after.iter().chain(before);
-        if let Some(&hwnd) = candidates.find(|&&h| unsafe { IsWindow(Some(h)).as_bool() }) {
-            PREVIOUS.set(unsafe { GetForegroundWindow() });
-            window_list::activate(hwnd);
+        // If the selected entry was closed meanwhile, take the next one that is open.
+        let count = session.entries.len();
+        for offset in 0..count {
+            let entry = &session.entries[(session.selected + offset) % count];
+            if entry
+                .windows
+                .iter()
+                .any(|&hwnd| unsafe { IsWindow(Some(hwnd)).as_bool() })
+            {
+                PREVIOUS.set(unsafe { GetForegroundWindow() });
+                window_list::activate_entry(entry);
+                break;
+            }
         }
     }
 }
@@ -228,24 +246,6 @@ pub fn on_timer(overlay: HWND, id: usize) {
     }
 }
 
-fn aspect(hwnd: HWND) -> f32 {
-    let mut rect = RECT::default();
-    unsafe {
-        if IsIconic(hwnd).as_bool() {
-            let mut placement = WINDOWPLACEMENT {
-                length: size_of::<WINDOWPLACEMENT>() as u32,
-                ..Default::default()
-            };
-            if GetWindowPlacement(hwnd, &mut placement).is_ok() {
-                rect = placement.rcNormalPosition;
-            }
-        } else {
-            let _ = GetWindowRect(hwnd, &mut rect);
-        }
-    }
-    (rect.right - rect.left).max(1) as f32 / (rect.bottom - rect.top).max(1) as f32
-}
-
 fn create_font(height: i32) -> HFONT {
     unsafe {
         CreateFontW(
@@ -257,8 +257,8 @@ fn create_font(height: i32) -> HFONT {
 }
 
 fn show(overlay: HWND) {
-    let Some((monitor, windows)) =
-        SESSION.with_borrow(|s| s.as_ref().map(|s| (s.monitor, s.windows.clone())))
+    let Some((monitor, entries)) =
+        SESSION.with_borrow(|s| s.as_ref().map(|s| (s.monitor, s.entries.clone())))
     else {
         return;
     };
@@ -275,17 +275,20 @@ fn show(overlay: HWND) {
     let text_scale = theme::text_scale();
     let header = px(32) * text_scale / 100;
     let metrics = Metrics { preview_height: px(168), header, padding: px(8), gap: px(16) };
-    let aspects: Vec<f32> = windows.iter().map(|&h| aspect(h)).collect();
+    let aspects: Vec<f32> = entries
+        .iter()
+        .map(|entry| window_list::entry_aspect(entry))
+        .collect();
     let mut layout = layout::compute(&aspects, metrics, work_w * 85 / 100, work_h * 85 / 100);
-    if windows.is_empty() {
+    if entries.is_empty() {
         (layout.width, layout.height) = (px(360).min(work_w), px(96));
     }
 
     let mut icon_budget = ICON_BUDGET;
-    let items: Vec<Item> = windows
+    let items: Vec<Item> = entries
         .iter()
         .zip(&layout.tiles)
-        .map(|(&hwnd, tile)| {
+        .map(|(entry, tile)| {
             let preview = RECT {
                 left: tile.x + metrics.padding,
                 top: tile.y + metrics.padding + metrics.header,
@@ -293,9 +296,10 @@ fn show(overlay: HWND) {
                 bottom: tile.y + tile.h - metrics.padding,
             };
             Item {
-                title: window_list::title(hwnd),
-                icon: window_list::icon(hwnd, px(20), &mut icon_budget),
-                thumbnail: register_thumbnail(overlay, hwnd, preview),
+                title: window_list::title(entry.leader()),
+                icon: window_list::icon(entry.leader(), px(20), &mut icon_budget),
+                thumbnails: register_entry_thumbnails(overlay, entry, preview),
+                count: entry.windows.len(),
             }
         })
         .collect();
@@ -306,8 +310,8 @@ fn show(overlay: HWND) {
     let view = View { items, layout, theme, dpi, font, header, cursor: cursor_pos() };
     let title = SESSION.with_borrow_mut(|s| {
         // Loading icons can let messages through; the session may have changed meanwhile.
-        let s = s.as_mut().filter(|s| s.windows == windows)?;
-        let title = view.items.get(s.selected).map(|i| i.title.clone());
+        let s = s.as_mut().filter(|s| s.entries == entries)?;
+        let title = view.items.get(s.selected).map(announce_title);
         s.view = Some(view);
         Some(title.unwrap_or_else(|| i18n::tr("no_windows").encode_utf16().collect()))
     });
@@ -364,6 +368,54 @@ fn register_thumbnail(overlay: HWND, source: HWND, area: RECT) -> Option<isize> 
         }
         Some(id)
     }
+}
+
+/// Registers one live preview per window. A collapsed Snap group gets its real
+/// layout inside the tile: halves stay halves, quadrants stay quadrants.
+fn register_entry_thumbnails(
+    overlay: HWND,
+    entry: &window_list::Entry,
+    area: RECT,
+) -> Vec<isize> {
+    if entry.windows.len() == 1 {
+        return register_thumbnail(overlay, entry.windows[0], area)
+            .into_iter()
+            .collect();
+    }
+
+    let union = window_list::entry_rect(entry);
+    let union_w = (union.right - union.left).max(1) as f32;
+    let union_h = (union.bottom - union.top).max(1) as f32;
+    let area_w = (area.right - area.left).max(1) as f32;
+    let area_h = (area.bottom - area.top).max(1) as f32;
+
+    let mut thumbnails = Vec::new();
+    for &hwnd in &entry.windows {
+        let rect = window_list::visible_rect(hwnd);
+        let left = area.left + ((rect.left - union.left) as f32 * area_w / union_w) as i32;
+        let top = area.top + ((rect.top - union.top) as f32 * area_h / union_h) as i32;
+        let right = area.left + ((rect.right - union.left) as f32 * area_w / union_w) as i32;
+        let bottom = area.top + ((rect.bottom - union.top) as f32 * area_h / union_h) as i32;
+        let part = RECT {
+            left: left.max(area.left),
+            top: top.max(area.top),
+            right: right.min(area.right),
+            bottom: bottom.min(area.bottom),
+        };
+        if part.right - part.left < 4 || part.bottom - part.top < 4 {
+            continue;
+        }
+        if let Some(id) = register_thumbnail(overlay, hwnd, part) {
+            thumbnails.push(id);
+        }
+    }
+
+    if thumbnails.is_empty() {
+        if let Some(id) = register_thumbnail(overlay, entry.leader(), area) {
+            thumbnails.push(id);
+        }
+    }
+    thumbnails
 }
 
 pub fn on_mouse_move(overlay: HWND) {
@@ -464,16 +516,76 @@ unsafe fn draw_tile(dc: HDC, view: &View, item: &Item, t: layout::Tile, selected
         draw_icon(dc, app_icon, left, top + (header - icon) / 2, icon);
         left += icon + pad;
     }
-    let mut rect = RECT { left, top, right: t.x + t.w - pad, bottom: top + header };
+    let badge_room = if item.count > 1 { px(30) } else { 0 };
+    let mut rect = RECT {
+        left,
+        top,
+        right: t.x + t.w - pad - badge_room,
+        bottom: top + header,
+    };
     let mut title = item.title.clone();
     let format = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX;
     DrawTextW(dc, &mut title, &mut rect, format);
 
-    if let (None, Some(app_icon)) = (item.thumbnail, &item.icon) {
-        let room = t.h - header - 2 * pad;
-        let big = px(48).min(room);
-        draw_icon(dc, app_icon, t.x + (t.w - big) / 2, t.y + pad + header + (room - big) / 2, big);
+    if item.count > 1 {
+        draw_count_badge(dc, view, t, item.count);
     }
+
+    if item.thumbnails.is_empty() {
+        if let Some(app_icon) = &item.icon {
+            let room = t.h - header - 2 * pad;
+            let big = px(48).min(room);
+            draw_icon(
+                dc,
+                app_icon,
+                t.x + (t.w - big) / 2,
+                t.y + pad + header + (room - big) / 2,
+                big,
+            );
+        }
+    }
+}
+
+unsafe fn draw_count_badge(dc: HDC, view: &View, tile: layout::Tile, count: usize) {
+    let px = |value| view.px(value);
+    let (width, height) = (px(24), px(18));
+    let left = tile.x + tile.w - width - px(6);
+    let top = tile.y + px(4) + (view.header - height) / 2;
+    let brush = CreateSolidBrush(view.theme.selection);
+    let pen = CreatePen(PS_SOLID, 1, view.theme.selection);
+    let (old_brush, old_pen) = (
+        SelectObject(dc, brush.into()),
+        SelectObject(dc, pen.into()),
+    );
+    let _ = RoundRect(
+        dc,
+        left,
+        top,
+        left + width,
+        top + height,
+        px(9),
+        px(9),
+    );
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    let _ = DeleteObject(brush.into());
+    let _ = DeleteObject(pen.into());
+
+    let mut text: Vec<u16> = count.to_string().encode_utf16().collect();
+    let mut rect = RECT {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    };
+    let old_color = SetTextColor(dc, view.theme.background);
+    DrawTextW(
+        dc,
+        &mut text,
+        &mut rect,
+        DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+    );
+    SetTextColor(dc, old_color);
 }
 
 unsafe fn draw_icon(dc: HDC, icon: &AppIcon, x: i32, y: i32, size: i32) {
