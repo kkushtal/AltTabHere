@@ -1,4 +1,4 @@
-//! Finds the switchable windows on one monitor and brings one of them to the front.
+﻿//! Finds the switchable windows on one monitor and brings one of them to the front.
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -769,7 +769,7 @@ pub fn activate(mut hwnd: HWND) {
             hwnd = popup;
         }
         if IsIconic(hwnd).as_bool() {
-            let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+            let _ = ShowWindow(hwnd, SW_RESTORE);
         }
 
         // Attach to both the current foreground thread and the target thread.
@@ -819,7 +819,7 @@ pub fn activate_entry(entry: &Entry) {
     unsafe {
         for &hwnd in &entry.windows {
             if IsWindow(Some(hwnd)).as_bool() && IsIconic(hwnd).as_bool() {
-                let _ = ShowWindowAsync(hwnd, SW_RESTORE);
+                let _ = ShowWindow(hwnd, SW_RESTORE);
             }
         }
     }
