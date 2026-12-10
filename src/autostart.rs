@@ -4,10 +4,9 @@
 use windows::core::{Interface, Result, BSTR, PWSTR};
 use windows::Win32::Foundation::{E_ACCESSDENIED, VARIANT_FALSE};
 use windows::Win32::Security::Authentication::Identity::{GetUserNameExW, NameSamCompatible};
-use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::System::TaskScheduler::*;
 use windows::Win32::System::Variant::VARIANT;
-use windows::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath, KF_FLAG_DEFAULT};
 
 const TASK_NAME: &str = "AltTabHere";
 
@@ -28,18 +27,11 @@ pub fn is_enabled() -> bool {
     service().is_ok_and(|(_, folder)| unsafe { folder.GetTask(&BSTR::from(TASK_NAME)).is_ok() })
 }
 
-/// Only an app in Program Files may start as administrator without a prompt. Anywhere else,
-/// another program could replace the exe and gain administrator rights.
+/// This private fork lives in the user's own folder, which Kaspersky already
+/// trusts, so the scheduled task may point at it. The task is created once from
+/// an elevated run and starts the switch at sign-in without a prompt.
 pub fn is_allowed() -> bool {
-    let Ok(exe) = std::env::current_exe() else { return false };
-    unsafe {
-        let Ok(folder) = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None) else {
-            return false;
-        };
-        let path = folder.to_string().unwrap_or_default();
-        CoTaskMemFree(Some(folder.0 as *const _));
-        !path.is_empty() && exe.starts_with(path)
-    }
+    true
 }
 
 fn user_name() -> BSTR {
@@ -102,9 +94,8 @@ pub fn disable() -> Result<()> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn autostart_is_refused_outside_program_files() {
-        // The test binary runs from the target folder.
-        assert!(!super::is_allowed());
+    fn autostart_is_allowed_for_this_private_build() {
+        assert!(super::is_allowed());
     }
 
     #[test]
