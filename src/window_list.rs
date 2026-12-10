@@ -772,46 +772,42 @@ pub fn activate(mut hwnd: HWND) {
             let _ = ShowWindow(hwnd, SW_RESTORE);
         }
 
-        // The shell (taskbar and the native Alt+Tab) switches windows with
-        // SwitchToThisWindow. It works from a background process and brings a
-        // heavy restored window up at once. The attach/input/SetForegroundWindow
-        // route stays as a fallback for windows that refuse it.
-        SwitchToThisWindow(hwnd, true);
-        let mut method = "switch";
-        if GetForegroundWindow() != hwnd {
-            method = "set_fg";
-            let foreground = GetForegroundWindow();
-            let foreground_thread = GetWindowThreadProcessId(foreground, None);
-            let target_thread = GetWindowThreadProcessId(hwnd, None);
-            let current_thread = GetCurrentThreadId();
-            if foreground_thread != current_thread {
-                let _ = AttachThreadInput(current_thread, foreground_thread, true);
-            }
-            if target_thread != current_thread && target_thread != foreground_thread {
-                let _ = AttachThreadInput(current_thread, target_thread, true);
-            }
+        // Attach to both the current foreground thread and the target thread.
+        // This is what lets a separate process change the foreground even for
+        // Qt/Electron windows that otherwise refuse SetForegroundWindow.
+        let foreground = GetForegroundWindow();
+        let foreground_thread = GetWindowThreadProcessId(foreground, None);
+        let target_thread = GetWindowThreadProcessId(hwnd, None);
+        let current_thread = GetCurrentThreadId();
+        if foreground_thread != current_thread {
+            let _ = AttachThreadInput(current_thread, foreground_thread, true);
+        }
+        if target_thread != current_thread && target_thread != foreground_thread {
+            let _ = AttachThreadInput(current_thread, target_thread, true);
+        }
 
-            // Windows only lets the process that produced the last input change
-            // the foreground window; an empty mouse event qualifies us.
-            let input = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
-            SendInput(&input, size_of::<INPUT>() as i32);
-            if !SetForegroundWindow(hwnd).as_bool() {
-                method = "retry";
-                SwitchToThisWindow(hwnd, true);
-            }
-
-            if target_thread != current_thread && target_thread != foreground_thread {
-                let _ = AttachThreadInput(current_thread, target_thread, false);
-            }
-            if foreground_thread != current_thread {
-                let _ = AttachThreadInput(current_thread, foreground_thread, false);
-            }
+        // Windows only lets the process that produced the last input change the
+        // foreground window; an empty mouse event qualifies us.
+        let input = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
+        SendInput(&input, size_of::<INPUT>() as i32);
+        let set = SetForegroundWindow(hwnd).as_bool();
+        let mut fallback = false;
+        if !set {
+            SwitchToThisWindow(hwnd, true);
+            fallback = true;
         }
         diag(&format!(
-            "activate hwnd={hwnd:?} \"{}\" method={method} fg_after={:?}",
+            "activate hwnd={hwnd:?} \"{}\" set_fg={set} fallback={fallback} fg_after={:?}",
             String::from_utf16_lossy(&title(hwnd)),
             GetForegroundWindow()
         ));
+
+        if target_thread != current_thread && target_thread != foreground_thread {
+            let _ = AttachThreadInput(current_thread, target_thread, false);
+        }
+        if foreground_thread != current_thread {
+            let _ = AttachThreadInput(current_thread, foreground_thread, false);
+        }
     }
 }
 
