@@ -9,9 +9,20 @@
 //! example on a future Windows build), callers fall back to geometry.
 
 use std::ffi::c_void;
+use std::io::Write;
 use std::ptr::null_mut;
 
 use windows::Win32::Foundation::HWND;
+
+fn snap_log(line: &str) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("alttabhere-snap.txt"))
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
 
 #[repr(C)]
 struct Guid {
@@ -69,9 +80,11 @@ pub struct SnapGroups {
 
 impl SnapGroups {
     pub fn new() -> Option<Self> {
+        let _ = std::fs::write(std::env::temp_dir().join("alttabhere-snap.txt"), b"");
         unsafe {
             let module_name: Vec<u16> = "combase.dll\0".encode_utf16().collect();
             let module = GetModuleHandleW(module_name.as_ptr());
+            snap_log(&format!("module={module:?}"));
             if module.is_null() {
                 return None;
             }
@@ -79,6 +92,9 @@ impl SnapGroups {
             let ro_raw = GetProcAddress(module, b"RoGetActivationFactory\0".as_ptr());
             let create_raw = GetProcAddress(module, b"WindowsCreateString\0".as_ptr());
             let delete_raw = GetProcAddress(module, b"WindowsDeleteString\0".as_ptr());
+            snap_log(&format!(
+                "procs ro={ro_raw:?} create={create_raw:?} delete={delete_raw:?}"
+            ));
             if ro_raw.is_null() || create_raw.is_null() || delete_raw.is_null() {
                 return None;
             }
@@ -88,13 +104,16 @@ impl SnapGroups {
 
             let name: Vec<u16> = CLASS_NAME.encode_utf16().collect();
             let mut class: *mut c_void = null_mut();
-            if create(name.as_ptr(), name.len() as u32, &mut class) < 0 {
+            let create_hr = create(name.as_ptr(), name.len() as u32, &mut class);
+            snap_log(&format!("create hr=0x{create_hr:X} class={class:?}"));
+            if create_hr < 0 {
                 return None;
             }
 
             let mut statics: *mut c_void = null_mut();
             let hr = ro_get(class, &STATICS_IID, &mut statics);
             let _ = delete(class);
+            snap_log(&format!("activation hr=0x{hr:X} statics={statics:?}"));
             if hr < 0 || statics.is_null() {
                 return None;
             }
@@ -103,6 +122,7 @@ impl SnapGroups {
             let get_current: GetCurrentFn = std::mem::transmute(*vtbl.add(6));
             let mut model: *mut c_void = null_mut();
             let hr = get_current(statics, &mut model);
+            snap_log(&format!("get_current hr=0x{hr:X} model={model:?}"));
             if hr < 0 || model.is_null() {
                 release(statics);
                 return None;
@@ -121,6 +141,9 @@ impl SnapGroups {
             // The shell API expects the low 32 bits of the window handle.
             let window_id = hwnd.0 as usize as u32;
             let hr = try_find(self.model, window_id, &mut group);
+            snap_log(&format!(
+                "try_find hwnd=0x{window_id:X} hr=0x{hr:X} group={group:?}"
+            ));
             if hr < 0 || group.is_null() {
                 None
             } else {
