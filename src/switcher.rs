@@ -342,7 +342,9 @@ pub fn on_timer(overlay: HWND, id: usize) {
         if windows.contains(&foreground) || !unsafe { IsWindow(Some(leader)).as_bool() } {
             return;
         }
-        WARM_PREVIOUS.set(foreground);
+        if WARM_PREVIOUS.get().is_invalid() {
+            WARM_PREVIOUS.set(foreground);
+        }
         crate::hover::mute();
         unsafe {
             SetTimer(Some(overlay), TIMER_HOVER, HOVER_MUTE_MS, None);
