@@ -184,22 +184,11 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
             }
         }
 
-        if group_windows.len() >= 2 && group_windows.len() <= 4 {
-            let sub_rects: Vec<RECT> = group_windows
-                .iter()
-                .map(|&index| debug_rects[index])
-                .collect();
-            let sub_groups = detect_groups_from_rects(&sub_rects, work);
-            if sub_groups.len() >= 2 {
-                for sub_group in sub_groups {
-                    groups.push(
-                        sub_group
-                            .into_iter()
-                            .map(|index| group_windows[index])
-                            .collect(),
-                    );
-                }
-            } else {
+        if group_windows.len() >= 2 {
+            groups = best_partition(&debug_rects, work, &group_windows, 0);
+            if groups.is_empty() && group_windows.len() <= 4 {
+                // A persisted group that no longer tiles the work area: keep
+                // the taskbar-confirmed members together.
                 groups.push(group_windows.clone());
             }
         }
@@ -246,6 +235,109 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
                 .any(|&hwnd| root_owner(hwnd) == root_owner(foreground))
         });
     (entries, focused)
+}
+
+/// Chooses a disjoint set of valid Snap layouts among the taskbar-confirmed
+/// participants. Overlapping layouts are possible (a 2/3 window can pair with
+/// either 1/3 window), so prefer the layout containing the most recent window
+/// (the focused one) and then the layout with the most recent members.
+fn best_partition(
+    rects: &[RECT],
+    work: RECT,
+    participants: &[usize],
+    focus: usize,
+) -> Vec<Vec<usize>> {
+    if participants.len() < 2 {
+        return Vec::new();
+    }
+    if participants.len() > 8 {
+        return detect_groups_from_rects(rects, work);
+    }
+
+    let mut combos: Vec<Vec<usize>> = Vec::new();
+    for size in [4usize, 3, 2] {
+        if participants.len() < size {
+            continue;
+        }
+        for_each_combo(participants.len(), size, 0, &mut Vec::new(), &mut |local| {
+            let global: Vec<usize> = local.iter().map(|&index| participants[index]).collect();
+            if complete_group(rects, work, &global) {
+                combos.push(global);
+            }
+        });
+    }
+    if combos.is_empty() {
+        return Vec::new();
+    }
+    combos.sort_by(|a, b| b.len().cmp(&a.len()).then(a[0].cmp(&b[0])));
+
+    let mut used = vec![false; rects.len()];
+    let mut selected = Vec::new();
+    let mut best = Vec::new();
+    let mut best_score = (0usize, i64::MIN, i64::MIN);
+    partition_search(
+        0,
+        &combos,
+        &mut used,
+        &mut selected,
+        focus,
+        &mut best,
+        &mut best_score,
+    );
+    best.sort_by_key(|group| group[0]);
+    best
+}
+
+fn partition_search(
+    position: usize,
+    combos: &[Vec<usize>],
+    used: &mut [bool],
+    selected: &mut Vec<Vec<usize>>,
+    focus: usize,
+    best: &mut Vec<Vec<usize>>,
+    best_score: &mut (usize, i64, i64),
+) {
+    let coverage: usize = selected.iter().map(Vec::len).sum();
+    let primary = selected
+        .iter()
+        .find(|group| group.contains(&focus))
+        .or_else(|| selected.iter().min_by_key(|group| group[0]));
+    let primary_sum = primary
+        .map(|group| group.iter().map(|&index| index as i64).sum::<i64>())
+        .unwrap_or(i64::MAX);
+    let total_sum: i64 = selected
+        .iter()
+        .flat_map(|group| group.iter())
+        .map(|&index| index as i64)
+        .sum();
+    let score = (coverage, -primary_sum, -total_sum);
+    if score > *best_score {
+        *best_score = score;
+        *best = selected.clone();
+    }
+
+    for index in position..combos.len() {
+        if combos[index].iter().any(|&window| used[window]) {
+            continue;
+        }
+        for &window in &combos[index] {
+            used[window] = true;
+        }
+        selected.push(combos[index].clone());
+        partition_search(
+            index + 1,
+            combos,
+            used,
+            selected,
+            focus,
+            best,
+            best_score,
+        );
+        selected.pop();
+        for &window in &combos[index] {
+            used[window] = false;
+        }
+    }
 }
 
 fn process_base_name(process_id: u32) -> String {
@@ -597,7 +689,7 @@ pub fn activate_entry(entry: &Entry) {
 
 #[cfg(test)]
 mod tests {
-    use super::{detect_groups_from_rects, rank};
+    use super::{best_partition, detect_groups_from_rects, rank};
     use windows::Win32::Foundation::RECT;
 
     const WORK: RECT = RECT { left: 0, top: 0, right: 1000, bottom: 800 };
@@ -661,6 +753,20 @@ mod tests {
     fn overlapping_windows_are_not_a_group() {
         let rects = [rect(0, 0, 600, 800), rect(400, 0, 1000, 800)];
         assert!(detect_groups_from_rects(&rects, WORK).is_empty());
+    }
+
+    #[test]
+    fn overlapping_pair_and_triple_prefers_active_layout() {
+        let rects = [
+            rect(1707, 0, 2560, 1552),
+            rect(853, 0, 1707, 1552),
+            rect(0, 0, 1707, 1552),
+            rect(0, 0, 853, 1552),
+            rect(1707, 0, 2560, 1552),
+        ];
+        let work = rect(0, 0, 2560, 1552);
+        let groups = best_partition(&rects, work, &[0, 1, 2, 3, 4], 0);
+        assert_eq!(groups, vec![vec![0, 2], vec![1, 3, 4]]);
     }
 
     #[test]
