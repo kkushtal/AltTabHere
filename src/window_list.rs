@@ -1,11 +1,10 @@
 //! Finds the switchable windows on one monitor and brings one of them to the front.
 
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::time::{Duration, Instant};
 
 use crate::snapgroups::SnapGroups;
-use windows::core::{w, BOOL, HSTRING};
+use windows::core::{w, BOOL, HSTRING, IInspectable};
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
@@ -156,11 +155,11 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
     // fallback for Windows builds where the internal class is unavailable.
     let snap = SnapGroups::new();
     let mut real_groups: HashMap<usize, Vec<usize>> = HashMap::new();
-    let mut group_refs: Vec<*mut c_void> = Vec::new();
+    let mut group_refs: Vec<IInspectable> = Vec::new();
     if let Some(snap) = &snap {
         for (index, &hwnd) in found.iter().enumerate() {
             if let Some(group) = snap.group_for(hwnd) {
-                real_groups.entry(group as usize).or_default().push(index);
+                real_groups.entry(group.as_raw() as usize).or_default().push(index);
                 group_refs.push(group);
             }
         }
@@ -174,9 +173,7 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
     if groups.is_empty() {
         groups = detect_groups_from_rects(&debug_rects, work);
     }
-    for group in group_refs {
-        unsafe { crate::snapgroups::release_group(group) };
-    }
+    drop(group_refs);
 
     if let Ok(mut file) = std::fs::File::create(std::env::temp_dir().join("alttabhere-debug.txt")) {
         use std::io::Write;
