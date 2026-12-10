@@ -96,6 +96,7 @@ fn main() -> Result<()> {
         hook::ENABLED.store(settings::enabled(), Ordering::Relaxed);
         hook::DESKTOP.store(settings::show_desktop(), Ordering::Relaxed);
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
+        taskbar_groups::start();
 
         let instance: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = WNDCLASSW {

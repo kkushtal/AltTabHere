@@ -28,38 +28,69 @@ pub struct TaskbarEntry {
 static ENTRIES: OnceLock<Mutex<Vec<TaskbarEntry>>> = OnceLock::new();
 static STARTED: OnceLock<()> = OnceLock::new();
 
+/// Starts the taskbar reader. Call once at startup so the first Alt+Tab
+/// already has a snapshot.
+pub fn start() {
+    STARTED.get_or_init(|| {
+        thread::spawn(worker);
+    });
+}
+
 /// Latest taskbar snapshot. The worker refreshes it once per second; the UI
 /// never waits for a cross-process UIA query.
 pub fn entries() -> Vec<TaskbarEntry> {
-    STARTED.get_or_init(|| {
-        thread::spawn(|| {
-            unsafe {
-                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            }
-            let automation: Option<IUIAutomation> = unsafe {
-                CoCreateInstance(
-                    &CUIAutomation,
-                    None::<&IUnknown>,
-                    CLSCTX_INPROC_SERVER,
-                )
-                .ok()
-            };
-            loop {
-                if let Some(entries) = query(automation.as_ref()) {
-                    if let Ok(mut slot) = ENTRIES.get_or_init(|| Mutex::new(Vec::new())).lock() {
-                        *slot = entries;
-                    }
-                }
-                thread::sleep(Duration::from_millis(1000));
-            }
-        });
-    });
-
+    start();
     ENTRIES
         .get_or_init(|| Mutex::new(Vec::new()))
         .lock()
         .map(|entries| entries.clone())
         .unwrap_or_default()
+}
+
+fn worker() {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let automation: Option<IUIAutomation> = unsafe {
+        CoCreateInstance(
+            &CUIAutomation,
+            None::<&IUnknown>,
+            CLSCTX_INPROC_SERVER,
+        )
+        .ok()
+    };
+
+    loop {
+        let snapshot = query(automation.as_ref());
+        let mut log = String::new();
+        match &snapshot {
+            Some(entries) => {
+                log.push_str(&format!(
+                    "automation={} entries={} labels={}\n",
+                    automation.is_some(),
+                    entries.len(),
+                    entries.iter().filter(|entry| entry.has_group).count()
+                ));
+                for entry in entries {
+                    log.push_str(&format!(
+                        "id='{}' group={} name='{}'\n",
+                        entry.id, entry.has_group, entry.name
+                    ));
+                }
+            }
+            None => {
+                log.push_str(&format!("automation={} query=FAILED\n", automation.is_some()));
+            }
+        }
+        let _ = std::fs::write(std::env::temp_dir().join("alttabhere-taskbar.txt"), log);
+
+        if let Some(entries) = snapshot {
+            if let Ok(mut slot) = ENTRIES.get_or_init(|| Mutex::new(Vec::new())).lock() {
+                *slot = entries;
+            }
+        }
+        thread::sleep(Duration::from_millis(1000));
+    }
 }
 
 fn query(automation: Option<&IUIAutomation>) -> Option<Vec<TaskbarEntry>> {
