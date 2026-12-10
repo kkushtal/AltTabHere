@@ -1,4 +1,4 @@
-//! Turns "activate a window by hovering over it" off for a moment after a
+﻿//! Turns "activate a window by hovering over it" off for a moment after a
 //! switch. Otherwise moving the mouse right after Alt+Tab gives the focus back
 //! to whatever window is under the pointer, and the switch looks like it never
 //! happened.
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use windows::core::BOOL;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SystemParametersInfoW, SPI_GETACTIVEWINDOWTRACKING, SPI_SETACTIVEWINDOWTRACKING, SPIF_SENDCHANGE,
+    SystemParametersInfoW, SPI_GETACTIVEWINDOWTRACKING, SPI_SETACTIVEWINDOWTRACKING,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
 };
 
@@ -44,7 +44,7 @@ pub fn mute() {
             SPI_SETACTIVEWINDOWTRACKING,
             0,
             None,
-            SPIF_SENDCHANGE,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
     }
 }
@@ -59,7 +59,7 @@ pub fn restore() {
             SPI_SETACTIVEWINDOWTRACKING,
             0,
             Some(&on as *const _ as *mut _),
-            SPIF_SENDCHANGE,
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
         );
     }
     let _ = std::fs::remove_file(marker());
