@@ -3,6 +3,7 @@
 # Local build artifacts and diagnostic screenshots
 artifact*/
 fork-*.png
+taskbar-*.png
 
 # Agent and tool directories
 .audit/

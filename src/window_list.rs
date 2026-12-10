@@ -163,23 +163,30 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
     let taskbar_ready = !taskbar.is_empty();
     let group_labels = taskbar.iter().filter(|entry| entry.has_group).count();
 
+    let app_names: Vec<String> = found
+        .iter()
+        .map(|&hwnd| {
+            let mut process_id = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut process_id));
+            }
+            process_base_name(process_id)
+        })
+        .collect();
+
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut group_windows: Vec<usize> = Vec::new();
     let mut groups_source = "geometry";
 
     if taskbar_ready {
         groups_source = "taskbar";
-        for (index, &hwnd) in found.iter().enumerate() {
-            let mut process_id = 0u32;
-            unsafe {
-                GetWindowThreadProcessId(hwnd, Some(&mut process_id));
-            }
-            let base = process_base_name(process_id);
+        for (index, base) in app_names.iter().enumerate() {
             if base.is_empty() {
                 continue;
             }
             if taskbar.iter().any(|entry| {
-                entry.has_group && (entry.id.contains(&base) || entry.name.contains(&base))
+                entry.has_group
+                    && (entry.id.contains(base.as_str()) || entry.name.contains(base.as_str()))
             }) {
                 group_windows.push(index);
             }
@@ -198,15 +205,26 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
                 {
                     cached_groups
                 } else {
-                    let computed =
-                        compute_groups_hwnd(&debug_rects, work, &group_windows, &found);
+                    let computed = compute_groups_hwnd(
+                        &debug_rects,
+                        work,
+                        &group_windows,
+                        &found,
+                        &app_names,
+                    );
                     if let Ok(mut slot) = cache.lock() {
                         *slot = Some((participants.clone(), group_labels, computed.clone()));
                     }
                     computed
                 }
             } else {
-                let computed = compute_groups_hwnd(&debug_rects, work, &group_windows, &found);
+                let computed = compute_groups_hwnd(
+                    &debug_rects,
+                    work,
+                    &group_windows,
+                    &found,
+                    &app_names,
+                );
                 if let Ok(mut slot) = cache.lock() {
                     *slot = Some((participants.clone(), group_labels, computed.clone()));
                 }
@@ -283,10 +301,24 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
 /// participants. Overlapping layouts are possible (a 2/3 window can pair with
 /// either 1/3 window), so prefer the layout containing the most recent window
 /// (the focused one) and then the layout with the most recent members.
+fn distinct_apps(apps: &[String], combo: &[usize]) -> bool {
+    for (position, &left) in combo.iter().enumerate() {
+        for &right in &combo[position + 1..] {
+            let left = &apps[left];
+            let right = &apps[right];
+            if !left.is_empty() && left == right {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn best_partition(
     rects: &[RECT],
     work: RECT,
     participants: &[usize],
+    apps: &[String],
     focus: usize,
 ) -> Vec<Vec<usize>> {
     if participants.len() < 2 {
@@ -303,7 +335,12 @@ fn best_partition(
         }
         for_each_combo(participants.len(), size, 0, &mut Vec::new(), &mut |local| {
             let global: Vec<usize> = local.iter().map(|&index| participants[index]).collect();
-            if complete_group(rects, work, &global) {
+            // Taskbar-confirmed groups may be slightly shifted after a resize,
+            // so allow a wider margin than pure geometry. One window per app:
+            // a second Telegram/Explorer window is not part of the group.
+            if distinct_apps(apps, &global)
+                && complete_group_with(rects, work, &global, 40, 20)
+            {
                 combos.push(global);
             }
         });
@@ -403,8 +440,9 @@ fn compute_groups_hwnd(
     work: RECT,
     group_windows: &[usize],
     found: &[HWND],
+    apps: &[String],
 ) -> Vec<Vec<usize>> {
-    best_partition(rects, work, group_windows, 0)
+    best_partition(rects, work, group_windows, apps, 0)
         .into_iter()
         .map(|group| {
             group
@@ -494,22 +532,27 @@ fn overlap(a0: i32, a1: i32, b0: i32, b1: i32) -> i32 {
 
 /// Two visible frames share an edge (snapped neighbours overlap it, so allow a
 /// few pixels).
-fn touches(a: &RECT, b: &RECT) -> bool {
-    const TOLERANCE: i32 = 12;
-    let vertical = (near(a.right, b.left, TOLERANCE) || near(a.left, b.right, TOLERANCE))
+fn touches_with(a: &RECT, b: &RECT, tolerance: i32) -> bool {
+    let vertical = (near(a.right, b.left, tolerance) || near(a.left, b.right, tolerance))
         && overlap(a.top, a.bottom, b.top, b.bottom) > 20;
-    let horizontal = (near(a.bottom, b.top, TOLERANCE) || near(a.top, b.bottom, TOLERANCE))
+    let horizontal = (near(a.bottom, b.top, tolerance) || near(a.top, b.bottom, tolerance))
         && overlap(a.left, a.right, b.left, b.right) > 20;
     vertical || horizontal
 }
 
-fn connected(rects: &[RECT], combo: &[usize]) -> bool {
+fn connected_with(rects: &[RECT], combo: &[usize], tolerance: i32) -> bool {
     let mut seen = vec![false; combo.len()];
     let mut stack = vec![0usize];
     seen[0] = true;
     while let Some(current) = stack.pop() {
         for next in 0..combo.len() {
-            if !seen[next] && touches(&rects[combo[current]], &rects[combo[next]]) {
+            if !seen[next]
+                && touches_with(
+                    &rects[combo[current]],
+                    &rects[combo[next]],
+                    tolerance,
+                )
+            {
                 seen[next] = true;
                 stack.push(next);
             }
@@ -520,9 +563,14 @@ fn connected(rects: &[RECT], combo: &[usize]) -> bool {
 
 /// A combo is a Snap group when its windows are connected, lie on the monitor's
 /// work area and tile it without holes or significant overlaps.
-fn complete_group(rects: &[RECT], work: RECT, combo: &[usize]) -> bool {
-    const TOLERANCE: i32 = 12;
-    if !connected(rects, combo) {
+fn complete_group_with(
+    rects: &[RECT],
+    work: RECT,
+    combo: &[usize],
+    tolerance: i32,
+    area_scale: i64,
+) -> bool {
+    if !connected_with(rects, combo, tolerance) {
         return false;
     }
 
@@ -533,10 +581,10 @@ fn complete_group(rects: &[RECT], work: RECT, combo: &[usize]) -> bool {
         if rect.right <= rect.left || rect.bottom <= rect.top {
             return false;
         }
-        if rect.left < work.left - TOLERANCE
-            || rect.top < work.top - TOLERANCE
-            || rect.right > work.right + TOLERANCE
-            || rect.bottom > work.bottom + TOLERANCE
+        if rect.left < work.left - tolerance
+            || rect.top < work.top - tolerance
+            || rect.right > work.right + tolerance
+            || rect.bottom > work.bottom + tolerance
         {
             return false;
         }
@@ -547,16 +595,20 @@ fn complete_group(rects: &[RECT], work: RECT, combo: &[usize]) -> bool {
         sum += rect_area(&rect);
     }
 
-    if !near(union.left, work.left, TOLERANCE)
-        || !near(union.top, work.top, TOLERANCE)
-        || !near(union.right, work.right, TOLERANCE)
-        || !near(union.bottom, work.bottom, TOLERANCE)
+    if !near(union.left, work.left, tolerance)
+        || !near(union.top, work.top, tolerance)
+        || !near(union.right, work.right, tolerance)
+        || !near(union.bottom, work.bottom, tolerance)
     {
         return false;
     }
 
     let union_area = rect_area(&union);
-    union_area > 0 && (sum - union_area).abs() * 300 <= union_area
+    union_area > 0 && (sum - union_area).abs() * area_scale <= union_area
+}
+
+fn complete_group(rects: &[RECT], work: RECT, combo: &[usize]) -> bool {
+    complete_group_with(rects, work, combo, 12, 300)
 }
 
 fn for_each_combo(
@@ -840,8 +892,17 @@ mod tests {
             rect(1707, 0, 2560, 1552),
         ];
         let work = rect(0, 0, 2560, 1552);
-        let groups = best_partition(&rects, work, &[0, 1, 2, 3, 4], 0);
+        let apps = ["opencode", "telegram", "chrome", "explorer", "max"].map(String::from);
+        let groups = best_partition(&rects, work, &[0, 1, 2, 3, 4], &apps, 0);
         assert_eq!(groups, vec![vec![0, 2], vec![1, 3, 4]]);
+    }
+
+    #[test]
+    fn two_windows_of_one_app_are_not_put_in_one_group() {
+        let rects = [rect(0, 0, 500, 800), rect(500, 0, 1000, 800)];
+        let apps = ["telegram".to_string(), "telegram".to_string()];
+        let groups = best_partition(&rects, WORK, &[0, 1], &apps, 0);
+        assert!(groups.is_empty());
     }
 
     #[test]
