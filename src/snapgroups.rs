@@ -11,8 +11,13 @@
 use std::ffi::c_void;
 use std::io::Write;
 use std::ptr::null_mut;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Mutex, OnceLock};
+use std::thread;
+use std::time::Duration;
 
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
 fn snap_log(line: &str) {
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -160,4 +165,78 @@ impl Drop for SnapGroups {
             release(self.statics);
         }
     }
+}
+
+struct Request {
+    windows: Vec<usize>,
+    reply: Sender<Vec<Option<usize>>>,
+}
+
+/// Owns the WinRT model on a dedicated MTA thread. The shell's task-group model
+/// is not available to an STA UI thread (`get_Current` returns E_NOINTERFACE),
+/// but it works from an MTA worker, exactly like the old Windhawk cache thread.
+pub struct SnapGroupService {
+    tx: Sender<Request>,
+}
+
+impl SnapGroupService {
+    fn new() -> Self {
+        let (tx, rx) = mpsc::channel::<Request>();
+        thread::spawn(move || {
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            let snap = SnapGroups::new();
+            let mut previous: Vec<*mut c_void> = Vec::new();
+
+            while let Ok(request) = rx.recv() {
+                for group in previous.drain(..) {
+                    unsafe { release_group(group) };
+                }
+                let mut keys = Vec::with_capacity(request.windows.len());
+                if let Some(snap) = &snap {
+                    for id in request.windows {
+                        let hwnd = HWND(id as *mut c_void);
+                        match snap.group_for(hwnd) {
+                            Some(group) => {
+                                keys.push(Some(group as usize));
+                                previous.push(group);
+                            }
+                            None => keys.push(None),
+                        }
+                    }
+                } else {
+                    keys.resize(request.windows.len(), None);
+                }
+                let _ = request.reply.send(keys);
+            }
+
+            for group in previous.drain(..) {
+                unsafe { release_group(group) };
+            }
+            unsafe {
+                CoUninitialize();
+            }
+        });
+        Self { tx }
+    }
+
+    fn query(&self, windows: &[HWND]) -> Option<Vec<Option<usize>>> {
+        let (reply, response) = mpsc::channel();
+        let request = Request {
+            windows: windows.iter().map(|hwnd| hwnd.0 as usize).collect(),
+            reply,
+        };
+        self.tx.send(request).ok()?;
+        response.recv_timeout(Duration::from_millis(500)).ok()
+    }
+}
+
+static SERVICE: OnceLock<Mutex<SnapGroupService>> = OnceLock::new();
+
+/// Returns one Snap-group key per window, or None if the model is unavailable.
+pub fn groups_for(windows: &[HWND]) -> Option<Vec<Option<usize>>> {
+    let service = SERVICE.get_or_init(|| Mutex::new(SnapGroupService::new()));
+    let service = service.lock().ok()?;
+    service.query(windows)
 }
