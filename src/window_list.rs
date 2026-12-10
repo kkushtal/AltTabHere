@@ -158,6 +158,23 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
     }
     let foreground = unsafe { GetForegroundWindow() };
     let mut found = search.found;
+    // A window that reports itself shown but sits far off screen is dead for
+    // switching: it cannot be seen and most apps refuse to be moved there. Try
+    // to bring movable ones back, and hide the hopeless ones (self-defending
+    // apps such as Kaspersky keep their window at -32000).
+    found.retain(|&hwnd| {
+        let rect = visible_rect(hwnd);
+        if !is_offscreen(&rect) {
+            return true;
+        }
+        rescue(hwnd, monitor);
+        let after = visible_rect(hwnd);
+        let recovered = !is_offscreen(&after);
+        diag(&format!(
+            "offscreen {hwnd:?} before={rect:?} after={after:?} recovered={recovered}"
+        ));
+        recovered
+    });
     // Z-order is recency order, except that always-on-top windows are always first.
     found.sort_by_key(|&hwnd| {
         rank(
