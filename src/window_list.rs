@@ -1,7 +1,12 @@
 //! Finds the switchable windows on one monitor and brings one of them to the front.
 
+use std::collections::HashMap;
+use std::ffi::c_void;
 use std::time::{Duration, Instant};
+
+use crate::snapgroups::SnapGroups;
 use windows::core::{w, BOOL, HSTRING};
+use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -146,10 +151,36 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
 
     let work = work_area(monitor);
     let debug_rects: Vec<RECT> = found.iter().map(|&hwnd| visible_rect(hwnd)).collect();
-    let groups = detect_groups_from_rects(&debug_rects, work);
+
+    // Prefer the shell's real Snap-group membership. Geometry is only the
+    // fallback for Windows builds where the internal class is unavailable.
+    let snap = SnapGroups::new();
+    let mut real_groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut group_refs: Vec<*mut c_void> = Vec::new();
+    if let Some(snap) = &snap {
+        for (index, &hwnd) in found.iter().enumerate() {
+            if let Some(group) = snap.group_for(hwnd) {
+                real_groups.entry(group as usize).or_default().push(index);
+                group_refs.push(group);
+            }
+        }
+    }
+    let mut groups: Vec<Vec<usize>> = real_groups
+        .into_values()
+        .filter(|group| group.len() > 1)
+        .collect();
+    groups.sort_by_key(|group| group[0]);
+    let groups_source = if groups.is_empty() { "geometry" } else { "windows" };
+    if groups.is_empty() {
+        groups = detect_groups_from_rects(&debug_rects, work);
+    }
+    for group in group_refs {
+        unsafe { crate::snapgroups::release_group(group) };
+    }
+
     if let Ok(mut file) = std::fs::File::create(std::env::temp_dir().join("alttabhere-debug.txt")) {
         use std::io::Write;
-        let _ = writeln!(file, "work={work:?}");
+        let _ = writeln!(file, "source={groups_source} work={work:?}");
         for (index, &hwnd) in found.iter().enumerate() {
             let _ = writeln!(file, "{index}: {hwnd:?} {:?}", debug_rects[index]);
         }
@@ -441,12 +472,34 @@ pub fn activate(mut hwnd: HWND) {
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindowAsync(hwnd, SW_RESTORE);
         }
+
+        // Attach to both the current foreground thread and the target thread.
+        // This is what lets a separate process change the foreground even for
+        // Qt/Electron windows that otherwise refuse SetForegroundWindow.
+        let foreground = GetForegroundWindow();
+        let foreground_thread = GetWindowThreadProcessId(foreground, None);
+        let target_thread = GetWindowThreadProcessId(hwnd, None);
+        let current_thread = GetCurrentThreadId();
+        if foreground_thread != current_thread {
+            let _ = AttachThreadInput(current_thread, foreground_thread, true.into());
+        }
+        if target_thread != current_thread && target_thread != foreground_thread {
+            let _ = AttachThreadInput(current_thread, target_thread, true.into());
+        }
+
         // Windows only lets the process that produced the last input change the
         // foreground window; an empty mouse event qualifies us.
         let input = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
         SendInput(&input, size_of::<INPUT>() as i32);
         if !SetForegroundWindow(hwnd).as_bool() {
             SwitchToThisWindow(hwnd, true);
+        }
+
+        if target_thread != current_thread && target_thread != foreground_thread {
+            let _ = AttachThreadInput(current_thread, target_thread, false.into());
+        }
+        if foreground_thread != current_thread {
+            let _ = AttachThreadInput(current_thread, foreground_thread, false.into());
         }
     }
 }

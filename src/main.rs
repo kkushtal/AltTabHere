@@ -8,6 +8,7 @@ mod i18n;
 mod layout;
 mod menu_style;
 mod settings;
+mod snapgroups;
 mod switcher;
 mod theme;
 mod tray;
