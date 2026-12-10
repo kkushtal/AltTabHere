@@ -24,7 +24,7 @@ const TIMER_HOVER: usize = 4;
 /// window (or the hover setting) can take the focus back at once.
 const VERIFY_DELAY_MS: u32 = 180;
 /// How long "activate on hover" stays off after a switch.
-const HOVER_MUTE_MS: u32 = 600;
+const HOVER_MUTE_MS: u32 = 1500;
 
 /// A quick Alt+Tab tap switches without ever drawing the overlay.
 const SHOW_DELAY_MS: u32 = 100;
