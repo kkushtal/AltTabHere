@@ -168,8 +168,12 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
 
     if taskbar_ready {
         groups_source = "taskbar";
-        for (index, window) in found.iter().enumerate() {
-            let base = process_base_name(window.processId);
+        for (index, &hwnd) in found.iter().enumerate() {
+            let mut process_id = 0u32;
+            unsafe {
+                GetWindowThreadProcessId(hwnd, Some(&mut process_id));
+            }
+            let base = process_base_name(process_id);
             if base.is_empty() {
                 continue;
             }
