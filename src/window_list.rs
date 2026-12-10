@@ -1,11 +1,13 @@
 //! Finds the switchable windows on one monitor and brings one of them to the front.
 
-use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use crate::snapgroups::groups_for;
-use windows::core::{w, BOOL, HSTRING};
-use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+use windows::core::{w, BOOL, HSTRING, PWSTR};
+use windows::Win32::Foundation::CloseHandle;
+use windows::Win32::System::Threading::{
+    AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -151,33 +153,66 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
     let work = work_area(monitor);
     let debug_rects: Vec<RECT> = found.iter().map(|&hwnd| visible_rect(hwnd)).collect();
 
-    // Prefer the shell's real Snap-group membership. Geometry is only the
-    // fallback for Windows builds where the internal class is unavailable.
-    let mut real_groups: HashMap<usize, Vec<usize>> = HashMap::new();
-    if let Some(keys) = groups_for(&found) {
-        for (index, key) in keys.into_iter().enumerate() {
-            if let Some(key) = key {
-                real_groups.entry(key).or_default().push(index);
+    // The taskbar says which apps participate in a Windows Snap group. A
+    // tiled layout alone is not a group: geometry used to merge unrelated
+    // windows (for example a 2/3 browser + 1/3 OpenCode with a 3-column
+    // Explorer/Telegram/OpenCode layout). Use geometry only when the taskbar
+    // snapshot is unavailable.
+    let taskbar = crate::taskbar_groups::entries();
+    let taskbar_ready = !taskbar.is_empty();
+    let group_labels = taskbar.iter().filter(|entry| entry.has_group).count();
+
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut group_windows: Vec<usize> = Vec::new();
+    let mut groups_source = "geometry";
+
+    if taskbar_ready {
+        groups_source = "taskbar";
+        for (index, window) in found.iter().enumerate() {
+            let base = process_base_name(window.processId);
+            if base.is_empty() {
+                continue;
+            }
+            if taskbar.iter().any(|entry| {
+                entry.has_group && (entry.id.contains(&base) || entry.name.contains(&base))
+            }) {
+                group_windows.push(index);
             }
         }
-    }
-    let mut groups: Vec<Vec<usize>> = real_groups
-        .into_values()
-        .filter(|group| group.len() > 1)
-        .collect();
-    groups.sort_by_key(|group| group[0]);
-    let groups_source = if groups.is_empty() { "geometry" } else { "windows" };
-    if groups.is_empty() {
+
+        if group_windows.len() >= 2 && group_windows.len() <= 4 {
+            let sub_rects: Vec<RECT> = group_windows
+                .iter()
+                .map(|&index| debug_rects[index])
+                .collect();
+            let sub_groups = detect_groups_from_rects(&sub_rects, work);
+            if sub_groups.len() >= 2 {
+                for sub_group in sub_groups {
+                    groups.push(
+                        sub_group
+                            .into_iter()
+                            .map(|index| group_windows[index])
+                            .collect(),
+                    );
+                }
+            } else {
+                groups.push(group_windows.clone());
+            }
+        }
+    } else {
         groups = detect_groups_from_rects(&debug_rects, work);
     }
 
     if let Ok(mut file) = std::fs::File::create(std::env::temp_dir().join("alttabhere-debug.txt")) {
         use std::io::Write;
-        let _ = writeln!(file, "source={groups_source} work={work:?}");
+        let _ = writeln!(
+            file,
+            "source={groups_source} taskbar_ready={taskbar_ready} labels={group_labels} work={work:?}"
+        );
         for (index, &hwnd) in found.iter().enumerate() {
             let _ = writeln!(file, "{index}: {hwnd:?} {:?}", debug_rects[index]);
         }
-        let _ = writeln!(file, "groups={groups:?}");
+        let _ = writeln!(file, "group_windows={group_windows:?} groups={groups:?}");
     }
     let mut group_of = vec![usize::MAX; found.len()];
     for (index, group) in groups.iter().enumerate() {
@@ -207,6 +242,30 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
                 .any(|&hwnd| root_owner(hwnd) == root_owner(foreground))
         });
     (entries, focused)
+}
+
+fn process_base_name(process_id: u32) -> String {
+    unsafe {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_id) else {
+            return String::new();
+        };
+        let mut buffer = [0u16; 1024];
+        let mut size = buffer.len() as u32;
+        let result = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut size,
+        );
+        let _ = CloseHandle(process);
+        if result.is_err() {
+            return String::new();
+        }
+        let path = String::from_utf16_lossy(&buffer[..size as usize]);
+        let base = path.rsplit(['\\', '/']).next().unwrap_or(&path);
+        let base = base.split('.').next().unwrap_or(base);
+        base.to_lowercase()
+    }
 }
 
 fn work_area(monitor: HMONITOR) -> RECT {
