@@ -835,10 +835,10 @@ fn raise_without_focus(hwnd: HWND) -> bool {
     }
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
     unsafe {
-        if !SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags).as_bool() {
+        if SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags).is_err() {
             return false;
         }
-        SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags).as_bool()
+        SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags).is_ok()
     }
 }
 
