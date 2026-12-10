@@ -18,6 +18,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 const TIMER_SHOW: usize = 1;
 const TIMER_WATCH: usize = 2;
+const TIMER_VERIFY: usize = 3;
+/// The windows just activated; checked once shortly after, because another
+/// window (or the hover setting) can take the focus back at once.
+const VERIFY_DELAY_MS: u32 = 180;
 
 /// A quick Alt+Tab tap switches without ever drawing the overlay.
 const SHOW_DELAY_MS: u32 = 100;
@@ -81,6 +85,7 @@ thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
     /// The window that had focus before the last switch.
     static PREVIOUS: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
+static VERIFY: RefCell<Option<(Vec<HWND>, HWND)>> = const { RefCell::new(None) };
 }
 
 fn scale(value: i32, dpi: i32) -> i32 {
@@ -235,6 +240,10 @@ pub fn commit(overlay: HWND) {
                     "COMMIT done fg_after={:?}",
                     unsafe { GetForegroundWindow() }
                 ));
+                VERIFY.set(Some((entry.windows.clone(), entry.leader())));
+                unsafe {
+                    SetTimer(Some(overlay), TIMER_VERIFY, VERIFY_DELAY_MS, None);
+                }
                 break;
             }
         }
@@ -251,8 +260,10 @@ fn end(overlay: HWND) -> Option<Session> {
     unsafe {
         let _ = KillTimer(Some(overlay), TIMER_SHOW);
         let _ = KillTimer(Some(overlay), TIMER_WATCH);
+        let _ = KillTimer(Some(overlay), TIMER_VERIFY);
         let _ = ShowWindow(overlay, SW_HIDE);
     }
+    VERIFY.take();
     Some(session)
 }
 
@@ -262,6 +273,21 @@ pub fn on_timer(overlay: HWND, id: usize) {
             let _ = KillTimer(Some(overlay), TIMER_SHOW);
         }
         show(overlay);
+    } else if id == TIMER_VERIFY {
+        unsafe {
+            let _ = KillTimer(Some(overlay), TIMER_VERIFY);
+        }
+        let Some((windows, leader)) = VERIFY.take() else { return };
+        let foreground = unsafe { GetForegroundWindow() };
+        let leader_alive = unsafe { IsWindow(Some(leader)).as_bool() };
+        let switching = SESSION.with_borrow(|s| s.is_some())
+            || hook::ACTIVE.load(Ordering::Relaxed);
+        window_list::diag(&format!(
+            "verify fg={foreground:?} leader={leader:?} alive={leader_alive} switching={switching}"
+        ));
+        if leader_alive && !switching && !windows.contains(&foreground) {
+            window_list::activate(leader);
+        }
     } else if unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } >= 0 {
         // Normally the hook reported the release and a commit is already queued.
         hook::ACTIVE.store(false, Ordering::Relaxed);

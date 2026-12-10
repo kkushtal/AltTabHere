@@ -100,6 +100,18 @@ fn is_switchable(hwnd: HWND) -> bool {
     is_listable(hwnd)
         && (ex_style(hwnd).contains(WS_EX_APPWINDOW) || represents_owner_group(hwnd))
         && !is_cloaked(hwnd)
+        && !is_launcher(hwnd)
+}
+
+/// Startup splashes of 1C and EDT look like normal windows but give the focus
+/// back at once, so selecting them does nothing.
+fn is_launcher(hwnd: HWND) -> bool {
+    let mut class = [0u16; 64];
+    let length = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+    let class = String::from_utf16_lossy(&class[..length]);
+    let title = String::from_utf16_lossy(&title(hwnd));
+    class == "V8TopLevelFrameTaxiStarter"
+        || (class == "SWT_Window0" && title.ends_with(" Запуск"))
 }
 
 struct Search {
