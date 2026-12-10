@@ -88,7 +88,7 @@ thread_local! {
     static SESSION: RefCell<Option<Session>> = const { RefCell::new(None) };
     /// The window that had focus before the last switch.
     static PREVIOUS: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
-static VERIFY: RefCell<Option<(Vec<HWND>, HWND)>> = const { RefCell::new(None) };
+static VERIFY: RefCell<Option<(Vec<HWND>, HWND, HMONITOR)>> = const { RefCell::new(None) };
 }
 
 fn scale(value: i32, dpi: i32) -> i32 {
@@ -238,12 +238,12 @@ pub fn commit(overlay: HWND) {
                     entry.windows,
                     unsafe { GetForegroundWindow() }
                 ));
-                window_list::activate_entry(entry);
+                window_list::activate_entry(entry, session.monitor);
                 window_list::diag(&format!(
                     "COMMIT done fg_after={:?}",
                     unsafe { GetForegroundWindow() }
                 ));
-                VERIFY.set(Some((entry.windows.clone(), entry.leader())));
+                VERIFY.set(Some((entry.windows.clone(), entry.leader(), session.monitor)));
                 crate::hover::mute();
                 unsafe {
                     SetTimer(Some(overlay), TIMER_VERIFY, VERIFY_DELAY_MS, None);
@@ -282,7 +282,7 @@ pub fn on_timer(overlay: HWND, id: usize) {
         unsafe {
             let _ = KillTimer(Some(overlay), TIMER_VERIFY);
         }
-        let Some((windows, leader)) = VERIFY.take() else { return };
+        let Some((windows, leader, monitor)) = VERIFY.take() else { return };
         let foreground = unsafe { GetForegroundWindow() };
         let leader_alive = unsafe { IsWindow(Some(leader)).as_bool() };
         let switching = SESSION.with_borrow(|s| s.is_some())
@@ -291,7 +291,7 @@ pub fn on_timer(overlay: HWND, id: usize) {
             "verify fg={foreground:?} leader={leader:?} alive={leader_alive} switching={switching}"
         ));
         if leader_alive && !switching && !windows.contains(&foreground) {
-            window_list::activate(leader);
+            window_list::activate(leader, monitor);
         }
     } else if id == TIMER_HOVER {
         unsafe {

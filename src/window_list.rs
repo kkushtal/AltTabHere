@@ -122,7 +122,12 @@ struct Search {
 unsafe extern "system" fn collect(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let search = &mut *(lparam.0 as *mut Search);
     // For minimized windows this uses the position they will be restored to.
-    if MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) == search.monitor && is_switchable(hwnd) {
+    // A window that sits far off screen is shown on every monitor, so it can
+    // be selected and moved back into view.
+    let rect = visible_rect(hwnd);
+    if (MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST) == search.monitor || is_offscreen(&rect))
+        && is_switchable(hwnd)
+    {
         search.found.push(hwnd);
     }
     true.into()
@@ -758,8 +763,9 @@ pub fn diag(line: &str) {
     }
 }
 
-pub fn activate(mut hwnd: HWND) {
+pub fn activate(mut hwnd: HWND, monitor: HMONITOR) {
     unsafe {
+        rescue(hwnd, monitor);
         // A window blocked by its own dialog cannot be used; go to the dialog.
         let popup = GetLastActivePopup(hwnd);
         if !IsWindowEnabled(hwnd).as_bool()
@@ -811,16 +817,59 @@ pub fn activate(mut hwnd: HWND) {
     }
 }
 
+/// A window can end up far off screen (the classic -32000 rect) while it still
+/// reports itself as shown. Such a window cannot be seen or used; move it back
+/// onto the monitor and un-minimize it before activating.
+fn is_offscreen(rect: &RECT) -> bool {
+    rect.left <= -30000 || rect.top <= -30000 || rect.right >= 30000 || rect.bottom >= 30000
+}
+
+pub fn rescue(hwnd: HWND, monitor: HMONITOR) {
+    let rect = visible_rect(hwnd);
+    if !is_offscreen(&rect) && !unsafe { IsIconic(hwnd).as_bool() } {
+        return;
+    }
+    unsafe {
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(monitor, &mut info).as_bool() {
+            let work = info.rcWork;
+            let width = (rect.right - rect.left).clamp(300, work.right - work.left);
+            let height = (rect.bottom - rect.top).clamp(200, work.bottom - work.top);
+            let x = work.left + ((work.right - work.left) - width).max(0) / 2;
+            let y = work.top + ((work.bottom - work.top) - height).max(0) / 2;
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+        if IsIconic(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_RESTORE);
+        }
+        if !IsWindowVisible(hwnd).as_bool() {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+    }
+}
+
 /// Activates an entry. For a Snap group every minimized member is restored,
 /// the whole group is raised above floating windows, and the most recent open
 /// member gets the foreground. Raising only the leader left the other member
 /// under a floating window, which looked like "the group did not switch".
-pub fn activate_entry(entry: &Entry) {
+pub fn activate_entry(entry: &Entry, monitor: HMONITOR) {
     unsafe {
         for &hwnd in &entry.windows {
             if IsWindow(Some(hwnd)).as_bool() && IsIconic(hwnd).as_bool() {
                 let _ = ShowWindow(hwnd, SW_RESTORE);
             }
+            rescue(hwnd, monitor);
         }
     }
     // A background process cannot change the z-order of another app's window
@@ -831,11 +880,12 @@ pub fn activate_entry(entry: &Entry) {
         if hwnd == entry.leader() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
             continue;
         }
+        rescue(hwnd, monitor);
         if !raise_without_focus(hwnd) {
-            activate(hwnd);
+            activate(hwnd, monitor);
         }
     }
-    activate(entry.leader());
+    activate(entry.leader(), monitor);
 }
 
 /// Puts the window on top of the normal band by moving it through the topmost

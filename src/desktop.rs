@@ -4,7 +4,7 @@
 use crate::window_list;
 use std::cell::RefCell;
 use windows::Win32::Foundation::{HWND, POINT};
-use windows::Win32::Graphics::Gdi::{MonitorFromPoint, HMONITOR, MONITOR_DEFAULTTONEAREST};
+use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITOR_DEFAULTTONEAREST};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 thread_local! {
@@ -84,7 +84,8 @@ fn restore(windows: &[HWND]) {
         }
     }
     if let Some(&top) = windows.first() {
-        window_list::activate(top);
+        let monitor = unsafe { MonitorFromWindow(top, MONITOR_DEFAULTTONEAREST) };
+        window_list::activate(top, monitor);
     }
 }
 
