@@ -1,8 +1,7 @@
 /target/
 
 # Local build artifacts and diagnostic screenshots
-artifact/
-artifact2/
+artifact*/
 fork-*.png
 
 # Agent and tool directories

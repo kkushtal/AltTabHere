@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::snapgroups::SnapGroups;
 use windows::core::{w, BOOL, HSTRING};
-use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::Foundation::{E_FAIL, HWND, LPARAM, RECT, SIZE, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
@@ -481,10 +481,10 @@ pub fn activate(mut hwnd: HWND) {
         let target_thread = GetWindowThreadProcessId(hwnd, None);
         let current_thread = GetCurrentThreadId();
         if foreground_thread != current_thread {
-            let _ = AttachThreadInput(current_thread, foreground_thread, true.into());
+            let _ = AttachThreadInput(current_thread, foreground_thread, true);
         }
         if target_thread != current_thread && target_thread != foreground_thread {
-            let _ = AttachThreadInput(current_thread, target_thread, true.into());
+            let _ = AttachThreadInput(current_thread, target_thread, true);
         }
 
         // Windows only lets the process that produced the last input change the
@@ -496,10 +496,10 @@ pub fn activate(mut hwnd: HWND) {
         }
 
         if target_thread != current_thread && target_thread != foreground_thread {
-            let _ = AttachThreadInput(current_thread, target_thread, false.into());
+            let _ = AttachThreadInput(current_thread, target_thread, false);
         }
         if foreground_thread != current_thread {
-            let _ = AttachThreadInput(current_thread, foreground_thread, false.into());
+            let _ = AttachThreadInput(current_thread, foreground_thread, false);
         }
     }
 }
