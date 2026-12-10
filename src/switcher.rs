@@ -20,10 +20,6 @@ const TIMER_SHOW: usize = 1;
 const TIMER_WATCH: usize = 2;
 const TIMER_VERIFY: usize = 3;
 const TIMER_HOVER: usize = 4;
-const TIMER_WARM: usize = 5;
-/// How long a tile must stay selected before its window is activated behind the
-/// overlay, so a heavy app is already painted when Alt is released.
-const WARM_DELAY_MS: u32 = 350;
 /// The windows just activated; checked once shortly after, because another
 /// window (or the hover setting) can take the focus back at once.
 const VERIFY_DELAY_MS: u32 = 180;
@@ -93,8 +89,6 @@ thread_local! {
     /// The window that had focus before the last switch.
     static PREVIOUS: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
 static VERIFY: RefCell<Option<(Vec<HWND>, HWND)>> = const { RefCell::new(None) };
-/// Foreground window from before a warm-up activation, restored on cancel.
-static WARM_PREVIOUS: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
 }
 
 fn scale(value: i32, dpi: i32) -> i32 {
@@ -171,14 +165,6 @@ fn begin(overlay: HWND, forward: bool) {
     unsafe {
         SetTimer(Some(overlay), TIMER_SHOW, SHOW_DELAY_MS, None);
         SetTimer(Some(overlay), TIMER_WATCH, WATCH_INTERVAL_MS, None);
-        SetTimer(Some(overlay), TIMER_WARM, WARM_DELAY_MS, None);
-    }
-}
-
-fn schedule_warm(overlay: HWND) {
-    unsafe {
-        let _ = KillTimer(Some(overlay), TIMER_WARM);
-        SetTimer(Some(overlay), TIMER_WARM, WARM_DELAY_MS, None);
     }
 }
 
@@ -211,9 +197,6 @@ fn select(overlay: HWND, choose: impl FnOnce(&Session) -> usize) {
         }
         announce(overlay, title);
     }
-    if SESSION.with_borrow(|s| s.is_some()) {
-        schedule_warm(overlay);
-    }
 }
 
 /// Lets screen readers speak the selected window's title.
@@ -239,7 +222,6 @@ pub fn commit(overlay: HWND) {
         window_list::diag("COMMIT no session");
     }
     if let Some(session) = end(overlay) {
-        WARM_PREVIOUS.take();
         // If the selected entry was closed meanwhile, take the next one that is open.
         let count = session.entries.len();
         for offset in 0..count {
@@ -275,15 +257,7 @@ pub fn commit(overlay: HWND) {
 
 pub fn cancel(overlay: HWND) {
     window_list::diag("CANCEL");
-    let previous = WARM_PREVIOUS.take();
     end(overlay);
-    unsafe {
-        let _ = KillTimer(Some(overlay), TIMER_HOVER);
-    }
-    crate::hover::restore();
-    if !previous.is_invalid() && unsafe { IsWindow(Some(previous)).as_bool() } {
-        window_list::activate(previous);
-    }
 }
 
 fn end(overlay: HWND) -> Option<Session> {
@@ -292,7 +266,6 @@ fn end(overlay: HWND) -> Option<Session> {
         let _ = KillTimer(Some(overlay), TIMER_SHOW);
         let _ = KillTimer(Some(overlay), TIMER_WATCH);
         let _ = KillTimer(Some(overlay), TIMER_VERIFY);
-        let _ = KillTimer(Some(overlay), TIMER_WARM);
         let _ = ShowWindow(overlay, SW_HIDE);
     }
     VERIFY.take();
@@ -325,30 +298,6 @@ pub fn on_timer(overlay: HWND, id: usize) {
             let _ = KillTimer(Some(overlay), TIMER_HOVER);
         }
         crate::hover::restore();
-    } else if id == TIMER_WARM {
-        unsafe {
-            let _ = KillTimer(Some(overlay), TIMER_WARM);
-        }
-        let target = SESSION.with_borrow(|s| {
-            let s = s.as_ref()?;
-            if s.view.is_none() {
-                return None;
-            }
-            Some(s.entries.get(s.selected)?.windows.clone())
-        });
-        let Some(windows) = target else { return };
-        let Some(&leader) = windows.first() else { return };
-        let foreground = unsafe { GetForegroundWindow() };
-        if windows.contains(&foreground) || !unsafe { IsWindow(Some(leader)).as_bool() } {
-            return;
-        }
-        WARM_PREVIOUS.set(foreground);
-        crate::hover::mute();
-        unsafe {
-            SetTimer(Some(overlay), TIMER_HOVER, HOVER_MUTE_MS, None);
-        }
-        window_list::diag(&format!("warm windows={windows:?} fg_before={foreground:?}"));
-        window_list::activate_entry(&window_list::Entry { windows });
     } else if unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } >= 0 {
         // Normally the hook reported the release and a commit is already queued.
         hook::ACTIVE.store(false, Ordering::Relaxed);
