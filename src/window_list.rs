@@ -1,5 +1,6 @@
 //! Finds the switchable windows on one monitor and brings one of them to the front.
 
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::core::{w, BOOL, HSTRING, PWSTR};
@@ -185,7 +186,48 @@ pub fn on_monitor(monitor: HMONITOR, previous: HWND) -> (Vec<Entry>, bool) {
         }
 
         if group_windows.len() >= 2 {
-            groups = best_partition(&debug_rects, work, &group_windows, 0);
+            let participants: Vec<usize> = group_windows
+                .iter()
+                .map(|&index| found[index].0 as usize)
+                .collect();
+            let cache = GROUP_CACHE.get_or_init(|| Mutex::new(None));
+            let cached = cache.lock().ok().and_then(|slot| slot.clone());
+            let groups_hwnd = if let Some((cached_set, cached_labels, cached_groups)) = cached {
+                if cached_labels == group_labels
+                    && same_window_set(&cached_set, &participants)
+                {
+                    cached_groups
+                } else {
+                    let computed =
+                        compute_groups_hwnd(&debug_rects, work, &group_windows, &found);
+                    if let Ok(mut slot) = cache.lock() {
+                        *slot = Some((participants.clone(), group_labels, computed.clone()));
+                    }
+                    computed
+                }
+            } else {
+                let computed = compute_groups_hwnd(&debug_rects, work, &group_windows, &found);
+                if let Ok(mut slot) = cache.lock() {
+                    *slot = Some((participants.clone(), group_labels, computed.clone()));
+                }
+                computed
+            };
+
+            for group in groups_hwnd {
+                let indices: Vec<usize> = group
+                    .iter()
+                    .filter_map(|&handle| {
+                        found
+                            .iter()
+                            .position(|&window| window.0 as usize == handle)
+                    })
+                    .collect();
+                if indices.len() >= 2 {
+                    groups.push(indices);
+                }
+            }
+            groups.sort_by_key(|group| group[0]);
+
             if groups.is_empty() && group_windows.len() <= 4 {
                 // A persisted group that no longer tiles the work area: keep
                 // the taskbar-confirmed members together.
@@ -338,6 +380,39 @@ fn partition_search(
             used[window] = false;
         }
     }
+}
+
+/// The chosen partition is stable while the taskbar participants do not change,
+/// so focusing another group does not flip the layout to the overlapping one.
+static GROUP_CACHE: OnceLock<Mutex<Option<(Vec<usize>, usize, Vec<Vec<usize>>)>>> =
+    OnceLock::new();
+
+fn same_window_set(left: &[usize], right: &[usize]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut left = left.to_vec();
+    let mut right = right.to_vec();
+    left.sort_unstable();
+    right.sort_unstable();
+    left == right
+}
+
+fn compute_groups_hwnd(
+    rects: &[RECT],
+    work: RECT,
+    group_windows: &[usize],
+    found: &[HWND],
+) -> Vec<Vec<usize>> {
+    best_partition(rects, work, group_windows, 0)
+        .into_iter()
+        .map(|group| {
+            group
+                .into_iter()
+                .map(|index| found[index].0 as usize)
+                .collect()
+        })
+        .collect()
 }
 
 fn process_base_name(process_id: u32) -> String {
