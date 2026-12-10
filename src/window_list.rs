@@ -811,16 +811,35 @@ pub fn activate_entry(entry: &Entry) {
             }
         }
     }
-    // Windows ignores z-order changes requested by a background process, so
-    // SetWindowPos does not raise the other members of a Snap group. Making each
-    // member the foreground window in turn does raise it; the leader goes last
-    // and stays on top.
+    // A background process cannot change the z-order of another app's window
+    // with SetWindowPos, but a window may pass through the topmost band and
+    // back. That raises it without touching the focus, so the whole group comes
+    // up in one pass and the focus changes only once, to the leader.
     for &hwnd in entry.windows.iter().rev() {
-        if hwnd != entry.leader() && unsafe { IsWindow(Some(hwnd)).as_bool() } {
+        if hwnd == entry.leader() || !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+            continue;
+        }
+        if !raise_without_focus(hwnd) {
             activate(hwnd);
         }
     }
     activate(entry.leader());
+}
+
+/// Puts the window on top of the normal band by moving it through the topmost
+/// band. Returns false when Windows refused, so the caller can fall back to a
+/// focus change. Windows that are always on top already stay above the rest.
+fn raise_without_focus(hwnd: HWND) -> bool {
+    if ex_style(hwnd).contains(WS_EX_TOPMOST) {
+        return true;
+    }
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    unsafe {
+        if !SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags).as_bool() {
+            return false;
+        }
+        SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags).as_bool()
+    }
 }
 
 #[cfg(test)]
