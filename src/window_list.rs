@@ -835,11 +835,17 @@ fn raise_without_focus(hwnd: HWND) -> bool {
     }
     let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
     unsafe {
-        if SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags).is_err() {
+        if let Err(error) = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, flags) {
+            diag(&format!("raise_topmost_failed {hwnd:?} {error:?}"));
             return false;
         }
-        SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags).is_ok()
+        if let Err(error) = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, flags) {
+            diag(&format!("raise_notopmost_failed {hwnd:?} {error:?}"));
+            return false;
+        }
     }
+    diag(&format!("raised_without_focus {hwnd:?}"));
+    true
 }
 
 #[cfg(test)]
