@@ -810,28 +810,17 @@ pub fn activate_entry(entry: &Entry) {
                 let _ = ShowWindowAsync(hwnd, SW_RESTORE);
             }
         }
-        // Reverse MRU order: the leader (first) is raised last and stays on top.
-        for &hwnd in entry.windows.iter().rev() {
-            if IsWindow(Some(hwnd)).as_bool() {
-                let _ = SetWindowPos(
-                    hwnd,
-                    Some(HWND_TOP),
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-                );
-            }
+    }
+    // Windows ignores z-order changes requested by a background process, so
+    // SetWindowPos does not raise the other members of a Snap group. Making each
+    // member the foreground window in turn does raise it; the leader goes last
+    // and stays on top.
+    for &hwnd in entry.windows.iter().rev() {
+        if hwnd != entry.leader() && unsafe { IsWindow(Some(hwnd)).as_bool() } {
+            activate(hwnd);
         }
     }
-    if let Some(&hwnd) = entry
-        .windows
-        .iter()
-        .find(|&&hwnd| unsafe { IsWindow(Some(hwnd)).as_bool() })
-    {
-        activate(hwnd);
-    }
+    activate(entry.leader());
 }
 
 #[cfg(test)]
