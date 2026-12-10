@@ -4,6 +4,7 @@ mod autostart;
 mod commands;
 mod desktop;
 mod hook;
+mod hover;
 mod i18n;
 mod layout;
 mod menu_style;
@@ -72,6 +73,7 @@ unsafe extern "system" fn window_proc(
         WM_MOUSEMOVE => switcher::on_mouse_move(hwnd),
         WM_LBUTTONUP => switcher::on_click(hwnd),
         WM_DESTROY => {
+            hover::restore();
             tray::remove(hwnd);
             PostQuitMessage(0);
         }
@@ -87,6 +89,7 @@ fn main() -> Result<()> {
         if let Some(code) = commands::run() {
             std::process::exit(code);
         }
+        hover::restore_stale();
         let _mutex = CreateMutexW(None, false, w!("AltTabHere.SingleInstance"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return Ok(());

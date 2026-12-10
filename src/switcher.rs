@@ -19,9 +19,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const TIMER_SHOW: usize = 1;
 const TIMER_WATCH: usize = 2;
 const TIMER_VERIFY: usize = 3;
+const TIMER_HOVER: usize = 4;
 /// The windows just activated; checked once shortly after, because another
 /// window (or the hover setting) can take the focus back at once.
 const VERIFY_DELAY_MS: u32 = 180;
+/// How long "activate on hover" stays off after a switch.
+const HOVER_MUTE_MS: u32 = 600;
 
 /// A quick Alt+Tab tap switches without ever drawing the overlay.
 const SHOW_DELAY_MS: u32 = 100;
@@ -241,8 +244,10 @@ pub fn commit(overlay: HWND) {
                     unsafe { GetForegroundWindow() }
                 ));
                 VERIFY.set(Some((entry.windows.clone(), entry.leader())));
+                crate::hover::mute();
                 unsafe {
                     SetTimer(Some(overlay), TIMER_VERIFY, VERIFY_DELAY_MS, None);
+                    SetTimer(Some(overlay), TIMER_HOVER, HOVER_MUTE_MS, None);
                 }
                 break;
             }
@@ -288,6 +293,11 @@ pub fn on_timer(overlay: HWND, id: usize) {
         if leader_alive && !switching && !windows.contains(&foreground) {
             window_list::activate(leader);
         }
+    } else if id == TIMER_HOVER {
+        unsafe {
+            let _ = KillTimer(Some(overlay), TIMER_HOVER);
+        }
+        crate::hover::restore();
     } else if unsafe { GetAsyncKeyState(VK_MENU.0 as i32) } >= 0 {
         // Normally the hook reported the release and a commit is already queued.
         hook::ACTIVE.store(false, Ordering::Relaxed);
