@@ -734,6 +734,18 @@ fn store_app_icon(hwnd: HWND, size: i32) -> windows::core::Result<HBITMAP> {
     }
 }
 
+/// Temporary diagnostic log for the switch path. Remove before the final build.
+pub fn diag(line: &str) {
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(std::env::temp_dir().join("alttabhere-switch.txt"))
+    {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
 pub fn activate(mut hwnd: HWND) {
     unsafe {
         // A window blocked by its own dialog cannot be used; go to the dialog.
@@ -766,9 +778,17 @@ pub fn activate(mut hwnd: HWND) {
         // foreground window; an empty mouse event qualifies us.
         let input = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
         SendInput(&input, size_of::<INPUT>() as i32);
-        if !SetForegroundWindow(hwnd).as_bool() {
+        let set = SetForegroundWindow(hwnd).as_bool();
+        let mut fallback = false;
+        if !set {
             SwitchToThisWindow(hwnd, true);
+            fallback = true;
         }
+        diag(&format!(
+            "activate hwnd={hwnd:?} \"{}\" set_fg={set} fallback={fallback} fg_after={:?}",
+            String::from_utf16_lossy(&title(hwnd)),
+            GetForegroundWindow()
+        ));
 
         if target_thread != current_thread && target_thread != foreground_thread {
             let _ = AttachThreadInput(current_thread, target_thread, false);

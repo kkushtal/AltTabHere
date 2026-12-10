@@ -139,6 +139,20 @@ fn begin(overlay: HWND, forward: bool) {
     let monitor = unsafe { MonitorFromPoint(cursor_pos(), MONITOR_DEFAULTTONEAREST) };
     let (entries, focused) = window_list::on_monitor(monitor, PREVIOUS.get());
     let selected = first_selection(entries.len(), focused, forward);
+    let foreground = unsafe { GetForegroundWindow() };
+    let mut report = format!(
+        "BEGIN fg={foreground:?} focused={focused} entries={} selected={selected}",
+        entries.len()
+    );
+    for (index, entry) in entries.iter().enumerate() {
+        let title = String::from_utf16_lossy(&window_list::title(entry.leader()));
+        report.push_str(&format!(
+            "\n  [{index}] count={} windows={:?} \"{title}\"",
+            entry.windows.len(),
+            entry.windows
+        ));
+    }
+    window_list::diag(&report);
     SESSION.set(Some(Session { monitor, entries, selected, view: None }));
     unsafe {
         SetTimer(Some(overlay), TIMER_SHOW, SHOW_DELAY_MS, None);
@@ -196,6 +210,9 @@ fn announce_title(item: &Item) -> Vec<u16> {
 }
 
 pub fn commit(overlay: HWND) {
+    if SESSION.with_borrow(|s| s.is_none()) {
+        window_list::diag("COMMIT no session");
+    }
     if let Some(session) = end(overlay) {
         // If the selected entry was closed meanwhile, take the next one that is open.
         let count = session.entries.len();
@@ -207,7 +224,17 @@ pub fn commit(overlay: HWND) {
                 .any(|&hwnd| unsafe { IsWindow(Some(hwnd)).as_bool() })
             {
                 PREVIOUS.set(unsafe { GetForegroundWindow() });
+                window_list::diag(&format!(
+                    "COMMIT selected={} offset={offset} windows={:?} fg_before={:?}",
+                    session.selected,
+                    entry.windows,
+                    unsafe { GetForegroundWindow() }
+                ));
                 window_list::activate_entry(entry);
+                window_list::diag(&format!(
+                    "COMMIT done fg_after={:?}",
+                    unsafe { GetForegroundWindow() }
+                ));
                 break;
             }
         }
@@ -215,6 +242,7 @@ pub fn commit(overlay: HWND) {
 }
 
 pub fn cancel(overlay: HWND) {
+    window_list::diag("CANCEL");
     end(overlay);
 }
 
