@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use windows::Win32::Foundation::BOOL;
+use windows::core::BOOL;
 use windows::Win32::UI::WindowsAndMessaging::{
     SystemParametersInfoW, SPI_GETACTIVEWINDOWTRACKING, SPI_SETACTIVEWINDOWTRACKING, SPIF_SENDCHANGE,
     SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
